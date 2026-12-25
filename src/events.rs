@@ -80,6 +80,7 @@ pub enum AppEvent {
     CalendarsChanged,
     /// A calendar event starts soon (local minutes).
     EventSoon { what: String, at: i64 },
+    Prayer(crate::prayer::News),
     Wallpaper(crate::wallpaper::News),
     /// The colours taken from the desktop's picture are others now.
     WallpaperColours,

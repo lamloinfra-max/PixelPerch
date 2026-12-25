@@ -298,15 +298,15 @@ impl Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 15] = [
-    "music", "search", "ai", "calendar", "todo", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
+pub const PANELS: [&str; 16] = [
+    "music", "search", "ai", "calendar", "prayer", "todo", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 2;
+pub const PANELS_VERSION: u32 = 3;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 4] = [("notes", 1), ("shelf", 1), ("screentime", 1), ("todo", 2)];
+const LATER_PANELS: [(&str, u32); 5] = [("notes", 1), ("shelf", 1), ("screentime", 1), ("todo", 2), ("prayer", 3)];
 
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
@@ -440,6 +440,23 @@ pub struct CalendarCfg {
 impl Default for CalendarCfg {
     fn default() -> Self {
         Self { notes: true }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PrayerCfg {
+    pub city_id: String,
+    pub city_name: String,
+    /// Show a popup on the island at each prayer time.
+    pub reminders: bool,
+    /// Minutes before each prayer to show an advance reminder (0 = off).
+    pub remind_before_min: u16,
+}
+
+impl Default for PrayerCfg {
+    fn default() -> Self {
+        Self { city_id: String::new(), city_name: String::new(), reminders: true, remind_before_min: 10 }
     }
 }
 
@@ -927,6 +944,7 @@ pub struct Config {
     pub popups: PopupsCfg,
     pub music: MusicCfg,
     pub calendar: CalendarCfg,
+    pub prayer: PrayerCfg,
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
@@ -951,6 +969,7 @@ impl Default for Config {
             popups: PopupsCfg::default(),
             music: MusicCfg::default(),
             calendar: CalendarCfg::default(),
+            prayer: PrayerCfg::default(),
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
@@ -1299,10 +1318,11 @@ speed = \"quick\"
     #[test]
     fn new_tabs_join_an_older_list_once() {
         let panels = |text: &str| parse(text).unwrap().panels;
-        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "todo", "notes", "shelf", "screentime", "clipboard"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "todo", "notes", "tools", "shelf", "screentime"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "todo", "tools"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 2"), ["music", "tools"]);
+        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "prayer", "todo", "notes", "shelf", "screentime", "clipboard"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "prayer", "todo", "notes", "tools", "shelf", "screentime"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "prayer", "todo", "tools"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 2"), ["music", "prayer", "tools"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 3"), ["music", "tools"]);
     }
 
     #[test]

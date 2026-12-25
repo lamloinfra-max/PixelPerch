@@ -772,3 +772,26 @@ The backup couldn't be saved.	無法儲存備份。
 This is no PixelPerch backup, or it is damaged.	這不是 PixelPerch 備份，或者檔案已損壞。
 The backup couldn't be restored. Nothing was changed.	無法還原備份。沒有任何更改。
 Do not disturb	請勿打擾
+Ashar	Ashar
+Change city	Change city
+Choose your city in Indonesia	Choose your city in Indonesia
+City or regency (e.g. Jakarta)	City or regency (e.g. Jakarta)
+Could not load prayer times	Could not load prayer times
+Could not reach MyQuran	Could not reach MyQuran
+Dzuhur	Dzuhur
+Imsak	Imsak
+Isya	Isya
+Loading prayer times...	Loading prayer times...
+Maghrib	Maghrib
+Minutes before each prayer; 0 turns it off	Minutes before each prayer; 0 turns it off
+No matching city found	No matching city found
+Prayer	Prayer
+Prayer time reminders	Prayer time reminders
+Remind before prayer	Remind before prayer
+Retry	Retry
+Searching "{}"...	Searching "{}"...
+Show a popup on the island at each prayer time	Show a popup on the island at each prayer time
+Subuh	Subuh
+Terbit	Terbit
+Time for {}	Time for {}
+{} in {} min	{} in {} min

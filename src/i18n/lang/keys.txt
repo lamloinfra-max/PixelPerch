@@ -34,6 +34,7 @@ Apps on each screen
 Apps show up here once they play something.
 Apps, Windows settings and your files, by name
 Area
+Ashar
 Assistants
 Auto
 Auto-hide
@@ -63,11 +64,14 @@ Caps Lock
 Cast
 Centred
 Change
+Change city
 Changing…
 Check for updates
 Checking the link…
 Choose files
+Choose your city in Indonesia
 City
+City or regency (e.g. Jakarta)
 Clear
 Clear all
 Clear all?
@@ -111,6 +115,8 @@ Copy text, links, pictures or files and they show up here
 Copy the ICS link, then press Paste link.
 Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
+Could not load prayer times
+Could not reach MyQuran
 Couldn't be opened
 Couldn't keep a copy of your own wallpaper, so nothing was changed
 Couldn't save the picture
@@ -148,6 +154,7 @@ Drop files here
 Drop pictures, videos or documents here
 Duplicate
 Dynamic Island and dock
+Dzuhur
 Empty pill
 End
 End task
@@ -223,6 +230,7 @@ Icon zoom
 Icons grow under the pointer
 Icons on a side dock
 Images
+Imsak
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes
 In {} days
 Install
@@ -235,6 +243,7 @@ Into Word it needs Office or LibreOffice
 Into another format
 Island
 Island in the music's colour
+Isya
 It couldn't be put in that folder: {}
 It couldn't be saved
 It couldn't be started: {}
@@ -268,6 +277,7 @@ Line on Show desktop
 Links
 Live captions
 Loading controls…
+Loading prayer times...
 Local Security Policy
 Location
 Lock screen
@@ -279,6 +289,7 @@ Looking… Windows may ask for your location first
 Lower shows more of what is behind the island and the dock
 Lyrics and colours while something plays
 Lyrics on closed island
+Maghrib
 Magnifier
 Main screen
 Make it…
@@ -292,6 +303,7 @@ Microphone is muted
 Microphone mute
 Microphone on the dock
 Minimal
+Minutes before each prayer; 0 turns it off
 Mirror Windows notifications in the island
 Mobile hotspot
 Mobile hotspot isn't available on this connection
@@ -336,6 +348,7 @@ No app is playing sound
 No app matches
 No lyrics for this track
 No matches
+No matching city found
 No more fit
 No networks found
 No output device
@@ -447,6 +460,8 @@ Popup time
 Popups
 Power and battery
 Power plans
+Prayer
+Prayer time reminders
 Press Enter to save
 Preview files with Space
 Printers and scanners
@@ -465,6 +480,7 @@ Rain
 Ready to paste; each one is saved in your Screenshots folder too
 Recent
 Recovery
+Remind before prayer
 Reminder
 Remote Desktop
 Remove
@@ -475,6 +491,7 @@ Rest the pointer on the island at the top of the screen to open it. It starts wi
 Restart
 Restore
 Restore and restart
+Retry
 Right
 Rose
 Same as Windows
@@ -495,6 +512,7 @@ Search
 Search key
 Search on the dock
 Search the web for “{}”
+Searching "{}"...
 Second screen only
 Secured
 Set up
@@ -506,6 +524,7 @@ Settings, notes, tasks and reminders in one file
 Shape
 Show Windows taskbar
 Show Windows' taskbar
+Show a popup on the island at each prayer time
 Show desktop
 Show hidden icons
 Show it
@@ -544,6 +563,7 @@ Sticky keys
 Sticky keys aren't available
 Stopped; the rest wasn't converted
 Storage
+Subuh
 Sunset
 Support PixelPerch
 Synced lyrics
@@ -556,6 +576,7 @@ Taskbar
 Taskbar settings
 Tasks
 Temperature
+Terbit
 Text
 Text size
 That PDF can't be read
@@ -613,6 +634,7 @@ This is the newest
 This needs Microsoft Office or LibreOffice
 This replaces your settings, notes, tasks and reminders.
 Thunderstorm
+Time for {}
 Time's up
 Timer
 To drag out again anywhere
@@ -748,6 +770,7 @@ under 1 min
 {} free
 {} h
 {} h {} min
+{} in {} min
 {} is out of range
 {} is ready
 {} is taken by another app. Pick other keys in Settings.

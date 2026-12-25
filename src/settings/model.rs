@@ -607,6 +607,8 @@ pub fn pages() -> Vec<Page> {
             rows: vec![
                 row(k!("Your calendars"), k!("Google Calendar, Outlook or Todoist, by their secret link"), Control::Calendars),
                 row(k!("A note before events"), k!("On the island, 10 minutes before each one starts"), toggle("calendar", "notes", |c| c.calendar.notes)),
+                row(k!("Prayer time reminders"), k!("Show a popup on the island at each prayer time"), toggle("prayer", "reminders", |c| c.prayer.reminders)).apart(),
+                row(k!("Remind before prayer"), k!("Minutes before each prayer; 0 turns it off"), slider("prayer", "remind_before_min", 0.0, 30.0, 5.0, " min", |c| c.prayer.remind_before_min as f32)),
             ],
         },
         Page {
