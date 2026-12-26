@@ -237,7 +237,13 @@ impl Panel for TodoPanel {
         true
     }
 
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+        if matches!(e, AppEvent::TodosChanged)
+            && let Some(file) = &self.file
+        {
+            self.items = ordered(&kept::load::<Vec<Todo>>(file));
+            return true;
+        }
         false
     }
 

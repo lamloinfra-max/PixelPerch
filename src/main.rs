@@ -23,6 +23,7 @@ mod monitors;
 mod music;
 mod net;
 mod panels;
+mod pomodoro;
 mod prayer;
 mod settings;
 mod shelf;

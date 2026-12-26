@@ -41,8 +41,14 @@ pub fn presence(fullscreen: bool, maximized: bool, cfg: &IslandCfg) -> Presence 
 
 /// The size the island takes while closed; `live` is whether something
 /// (music) is going on, and `music_line` keeps the thin line through it.
-pub fn rest_size(presence: Presence, live: bool, idle: Idle, music_line: bool, music_title: bool) -> SizeClass {
+pub fn rest_size(presence: Presence, live: bool, focus: bool, idle: Idle, music_line: bool, music_title: bool) -> SizeClass {
     if presence == Presence::FullscreenClock {
+        return SizeClass::Idle;
+    }
+    if focus && presence != Presence::Hidden {
+        if live {
+            return if music_title { SizeClass::Music } else { SizeClass::Collapsed };
+        }
         return SizeClass::Idle;
     }
     match (presence, live, idle) {
@@ -170,7 +176,7 @@ mod tests {
     fn fullscreen_clock_keeps_the_clock_pill_even_when_hidden_in_fullscreen() {
         let c = IslandCfg { hide_in_fullscreen: true, fullscreen_clock: true, dodge: Dodge::Slim, ..IslandCfg::default() };
         assert_eq!(presence(true, false, &c), Presence::FullscreenClock);
-        assert_eq!(rest_size(Presence::FullscreenClock, true, Idle::Hidden, true, true), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::FullscreenClock, true, false, Idle::Hidden, true, true), SizeClass::Idle);
         assert!(Presence::FullscreenClock.blocks_island());
         assert!(Presence::Hidden.blocks_island());
         assert!(!Presence::Slim.blocks_island());
@@ -185,16 +191,16 @@ mod tests {
 
     #[test]
     fn with_nothing_going_on_the_empty_pill_goes() {
-        assert_eq!(rest_size(Presence::Normal, false, Idle::Clock, false, false), SizeClass::Idle);
-        assert_eq!(rest_size(Presence::Normal, false, Idle::Line, false, false), SizeClass::Slim);
-        assert_eq!(rest_size(Presence::Normal, false, Idle::Pill, false, false), SizeClass::Collapsed);
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Line, false, false), SizeClass::Collapsed);
-        assert_eq!(rest_size(Presence::Slim, true, Idle::Clock, false, false), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, false, false, Idle::Clock, false, false), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::Normal, false, false, Idle::Line, false, false), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, false, false, Idle::Pill, false, false), SizeClass::Collapsed);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Line, false, false), SizeClass::Collapsed);
+        assert_eq!(rest_size(Presence::Slim, true, false, Idle::Clock, false, false), SizeClass::Slim);
     }
 
     #[test]
     fn hidden_leaves_nothing_on_the_screen_while_nothing_plays() {
-        let seen = |presence, live, music_line| !unseen(rest_size(presence, live, Idle::Hidden, music_line, false), live, Idle::Hidden);
+        let seen = |presence, live, music_line| !unseen(rest_size(presence, live, false, Idle::Hidden, music_line, false), live, Idle::Hidden);
         assert!(!seen(Presence::Normal, false, false));
         assert!(!seen(Presence::Slim, false, false), "over a maximised window too");
         // With music on it shows as its other settings say: the pill, or the line.
@@ -208,21 +214,30 @@ mod tests {
 
     #[test]
     fn music_can_keep_the_thin_line() {
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Line, true, false), SizeClass::Slim);
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Clock, true, false), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Line, true, false), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Clock, true, false), SizeClass::Slim);
         // Without music the idle choice still decides.
-        assert_eq!(rest_size(Presence::Normal, false, Idle::Clock, true, false), SizeClass::Idle);
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Line, false, false), SizeClass::Collapsed);
+        assert_eq!(rest_size(Presence::Normal, false, false, Idle::Clock, true, false), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Line, false, false), SizeClass::Collapsed);
     }
 
     #[test]
     fn music_can_show_its_title_on_a_wider_closed_island() {
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Clock, false, true), SizeClass::Music);
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Pill, false, true), SizeClass::Music);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Clock, false, true), SizeClass::Music);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Pill, false, true), SizeClass::Music);
         // The thin line, asked for, still wins; and without music nothing changes.
-        assert_eq!(rest_size(Presence::Normal, true, Idle::Clock, true, true), SizeClass::Slim);
-        assert_eq!(rest_size(Presence::Normal, false, Idle::Pill, false, true), SizeClass::Collapsed);
-        assert_eq!(rest_size(Presence::Slim, true, Idle::Clock, false, true), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, true, false, Idle::Clock, true, true), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, false, false, Idle::Pill, false, true), SizeClass::Collapsed);
+        assert_eq!(rest_size(Presence::Slim, true, false, Idle::Clock, false, true), SizeClass::Slim);
+    }
+
+    #[test]
+    fn active_focus_keeps_closed_island_visible_over_hidden_and_slim() {
+        assert_eq!(rest_size(Presence::Normal, false, true, Idle::Hidden, false, false), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::Normal, false, true, Idle::Line, false, false), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::Slim, false, true, Idle::Clock, false, false), SizeClass::Idle);
+        assert_eq!(rest_size(Presence::Normal, true, true, Idle::Hidden, false, true), SizeClass::Music);
+        assert_eq!(rest_size(Presence::Slim, true, true, Idle::Hidden, false, false), SizeClass::Collapsed);
     }
 
     #[test]

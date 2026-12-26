@@ -298,15 +298,15 @@ impl Theme {
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 16] = [
-    "music", "search", "ai", "calendar", "prayer", "todo", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
+pub const PANELS: [&str; 17] = [
+    "music", "search", "ai", "calendar", "prayer", "todo", "pomodoro", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls",
 ];
 
 /// Which tabs there were when `panels` was written.
-pub const PANELS_VERSION: u32 = 3;
+pub const PANELS_VERSION: u32 = 4;
 
 /// Tabs that came later, and with which version.
-const LATER_PANELS: [(&str, u32); 5] = [("notes", 1), ("shelf", 1), ("screentime", 1), ("todo", 2), ("prayer", 3)];
+const LATER_PANELS: [(&str, u32); 6] = [("notes", 1), ("shelf", 1), ("screentime", 1), ("todo", 2), ("prayer", 3), ("pomodoro", 4)];
 
 /// `list` with the tab `name` after the one it usually comes after (or the
 /// next one before that which is there).
@@ -390,7 +390,7 @@ impl Default for PopupsCfg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MusicCfg {
     /// Synced lyrics from LRCLIB. The only network feature; off by default.
@@ -407,6 +407,14 @@ pub struct MusicCfg {
     pub icons_only: bool,
     /// The time between the cover and the bars on the closed island (#57).
     pub clock: bool,
+    /// Show the thin Pomodoro countdown bar at the bottom while music plays.
+    pub pomodoro: bool,
+}
+
+impl Default for MusicCfg {
+    fn default() -> Self {
+        Self { lyrics: false, closed_lyrics: false, tint: false, player: String::new(), icons_only: false, clock: false, pomodoro: true }
+    }
 }
 
 /// The AI tab (#27): which of the well-known assistants it shows, and the
@@ -457,6 +465,27 @@ pub struct PrayerCfg {
 impl Default for PrayerCfg {
     fn default() -> Self {
         Self { city_id: String::new(), city_name: String::new(), reminders: true, remind_before_min: 10 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PomodoroCfg {
+    pub focus_min: u32,
+    pub short_break_min: u32,
+    pub long_break_min: u32,
+    pub cycles: u8,
+    pub auto_start: bool,
+    pub sound: bool,
+    /// Show the compact Pomodoro focus pill on the closed island (even when hidden or slim).
+    pub show_when_closed: bool,
+    /// Target number of completed focus sessions per day.
+    pub daily_goal: u32,
+}
+
+impl Default for PomodoroCfg {
+    fn default() -> Self {
+        Self { focus_min: 25, short_break_min: 5, long_break_min: 15, cycles: 4, auto_start: false, sound: true, show_when_closed: true, daily_goal: 4 }
     }
 }
 
@@ -945,6 +974,7 @@ pub struct Config {
     pub music: MusicCfg,
     pub calendar: CalendarCfg,
     pub prayer: PrayerCfg,
+    pub pomodoro: PomodoroCfg,
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
     pub taskmgr: TaskMgrCfg,
@@ -970,6 +1000,7 @@ impl Default for Config {
             music: MusicCfg::default(),
             calendar: CalendarCfg::default(),
             prayer: PrayerCfg::default(),
+            pomodoro: PomodoroCfg::default(),
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
             taskmgr: TaskMgrCfg::default(),
@@ -1310,6 +1341,9 @@ speed = \"quick\"
         assert_eq!(c.panels, PANELS);
         assert_eq!(c.theme, "glass");
         assert!(!c.music.lyrics);
+        assert!(c.music.pomodoro);
+        assert!(c.pomodoro.show_when_closed);
+        assert_eq!(c.pomodoro.daily_goal, 4);
         assert_eq!(c.clipboard.max_items, 200);
         assert_eq!(c.island.collapsed_w, 200.0);
         assert_eq!(c.island.shape, Shape::Hanging);
@@ -1318,11 +1352,12 @@ speed = \"quick\"
     #[test]
     fn new_tabs_join_an_older_list_once() {
         let panels = |text: &str| parse(text).unwrap().panels;
-        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "prayer", "todo", "notes", "shelf", "screentime", "clipboard"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "prayer", "todo", "notes", "tools", "shelf", "screentime"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "prayer", "todo", "tools"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 2"), ["music", "prayer", "tools"]);
-        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 3"), ["music", "tools"]);
+        assert_eq!(panels("panels = [\"controls\", \"calendar\", \"clipboard\"]"), ["controls", "calendar", "prayer", "todo", "pomodoro", "notes", "shelf", "screentime", "clipboard"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]"), ["music", "prayer", "todo", "pomodoro", "notes", "tools", "shelf", "screentime"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 1"), ["music", "prayer", "todo", "pomodoro", "tools"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 2"), ["music", "prayer", "pomodoro", "tools"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 3"), ["music", "pomodoro", "tools"]);
+        assert_eq!(panels("panels = [\"music\", \"tools\"]\npanels_version = 4"), ["music", "tools"]);
     }
 
     #[test]

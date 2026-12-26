@@ -132,6 +132,7 @@ const LIVE_ART: f32 = 22.0;
 const LIVE_BARS_W: f32 = 19.5;
 const LIVE_BARS_H: f32 = 14.0;
 const LIVE_PAD: f32 = 7.0;
+const MUSIC_FOCUS_EXTRA_H: f32 = 8.0;
 const WM_INPUT: u32 = 0x00FF;
 const WM_POWERBROADCAST: u32 = 0x0218;
 /// Cursor poll while the island is visible: hover dwell and monitor follow.
@@ -182,6 +183,7 @@ pub struct App {
     reserved: Option<RectI>,
     paused: bool,
     polling: bool,
+    music_extra_h: f32,
     tracking_leave: bool,
     collapse_pending: bool,
     panels: Vec<Box<dyn Panel>>,
@@ -319,17 +321,64 @@ fn closed_lyric_delay(size: SizeClass, paused: bool, presence: Presence, live: O
 }
 
 /// The song's title over its artist (or current synced lyric), each cut short with "…".
-fn draw_live_title(p: &mut Painter, area: RectF, l: &crate::panels::Live, theme: &crate::config::Theme) {
+fn draw_live_title(p: &mut Painter, area: RectF, l: &crate::panels::Live, theme: &crate::config::Theme, show_clock: bool) {
     let mid = area.y + area.h / 2.0;
     let title = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
     let sub = live_subtitle(l);
-    if sub.is_empty() {
-        p.text(&l.title, RectF { y: mid - 8.0, h: 16.0, ..area }, &title);
+    let top = if sub.is_empty() { RectF { y: mid - 8.0, h: 16.0, ..area } } else { RectF { y: mid - 15.0, h: 15.0, ..area } };
+    if show_clock {
+        let time = clock::clock_text().0;
+        let clk = TextStyle { size: 11.5, weight: 600, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
+        let cw = (p.text_width(&time, &clk).ceil() + 2.0).min(area.w * 0.35);
+        p.text(&l.title, RectF { w: (area.w - cw - 6.0).max(0.0), ..top }, &title);
+        p.text(&time, RectF { x: area.x + area.w - cw, w: cw, ..top }, &clk);
+    } else {
+        p.text(&l.title, top, &title);
+    }
+    if !sub.is_empty() {
+        let artist = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
+        p.text(sub, RectF { y: mid, h: 14.0, ..area }, &artist);
+    }
+}
+
+fn focus_keeps_closed_open(live: bool, show_focus_pill: bool, show_music_bar: bool) -> bool {
+    if live { show_music_bar } else { show_focus_pill }
+}
+
+fn focus_bar_rects(full: RectF, fraction: f32) -> (RectF, RectF) {
+    const PAD_X: f32 = 14.0;
+    const BAR_H: f32 = 2.5;
+    const BOTTOM_GAP: f32 = 3.0;
+    let track = RectF { x: full.x + PAD_X, y: full.y + full.h - BAR_H - BOTTOM_GAP, w: (full.w - 2.0 * PAD_X).max(0.0), h: BAR_H };
+    let fill = RectF { w: track.w * fraction.clamp(0.0, 1.0), ..track };
+    (track, fill)
+}
+
+fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown) {
+    let (track, fill) = focus_bar_rects(full, fc.fraction);
+    if track.w <= 0.0 {
         return;
     }
-    p.text(&l.title, RectF { y: mid - 15.0, h: 15.0, ..area }, &title);
-    let artist = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
-    p.text(sub, RectF { y: mid, h: 14.0, ..area }, &artist);
+    let c = fc.color;
+    p.round_rect(track, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, 0x35));
+    if fill.w > 0.5 {
+        p.round_rect(fill, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 }));
+    }
+}
+
+fn draw_focus_pill(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme, scale: f32) {
+    let body = RectF { h: (full.h - 4.0).max(0.0), ..full };
+    let icon_sz = 13.0 * scale;
+    let gap = 6.0 * scale;
+    let text_col = if fc.running { fc.color } else { theme.subtext };
+    let icon_col = if fc.running { fc.color } else { crate::config::Rgba(fc.color.0, fc.color.1, fc.color.2, 0x99) };
+    let st = TextStyle { size: 13.5 * scale, weight: 700, mono: true, color: text_col, ..TextStyle::default() };
+    let tw = p.text_width(&fc.text, &st).ceil() + 1.0;
+    let total = icon_sz + gap + tw;
+    let x = body.x + ((body.w - total) / 2.0).max(8.0);
+    p.icon(fc.glyph, RectF { x, y: body.y, w: icon_sz, h: body.h }, icon_sz, icon_col);
+    p.text(&fc.text, RectF { x: x + icon_sz + gap, y: body.y, w: tw, h: body.h }, &st);
+    draw_focus_bar(p, full, fc);
 }
 
 /// The unread count on the closed island (#73): small, in the accent colour.
@@ -424,13 +473,14 @@ fn idle_fit_scaled(w: f32, tw: f32, dw: f32, mark: f32, gap: f32, pad: f32) -> (
     ((room / (tw + mark)).min(1.0), false)
 }
 
-fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
+fn make_panel(id: PanelId, tx: &EventSender, cfg: &Config) -> Box<dyn Panel> {
     match id {
         PanelId::Music => Box::new(MusicPanel::new(tx.clone())),
         PanelId::Ai => Box::new(crate::ai::panel::AiPanel::default()),
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
-        PanelId::Prayer => Box::new(crate::prayer::panel::PrayerPanel::new(tx.clone())),
+        PanelId::Prayer => Box::new(crate::prayer::panel::PrayerPanel::new(tx.clone(), cfg)),
         PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
+        PanelId::Pomodoro => Box::new(crate::pomodoro::panel::PomodoroPanel::new(tx.clone())),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::ScreenTime => Box::new(crate::screentime::panel::TimePanel::new()),
@@ -449,6 +499,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
 fn tab_on_open(popup: Option<&PopupKind>, ids: &[PanelId], active: usize) -> usize {
     match popup {
         Some(PopupKind::Notification { .. }) => ids.iter().position(|i| *i == PanelId::Notifications).unwrap_or(active),
+        Some(PopupKind::Prayer { .. }) => ids.iter().position(|i| *i == PanelId::Prayer).unwrap_or(active),
         _ => active,
     }
 }
@@ -485,11 +536,11 @@ fn tray_visible(cfg: &Config) -> bool {
 
 /// Builds panels in config order, reusing existing ones (they keep their
 /// state and background services).
-fn arrange_panels(ids: &[PanelId], mut old: Vec<Box<dyn Panel>>, tx: &EventSender) -> Vec<Box<dyn Panel>> {
+fn arrange_panels(ids: &[PanelId], mut old: Vec<Box<dyn Panel>>, tx: &EventSender, cfg: &Config) -> Vec<Box<dyn Panel>> {
     ids.iter()
         .map(|id| match old.iter().position(|p| p.id() == *id) {
             Some(i) => old.swap_remove(i),
-            None => make_panel(*id, tx),
+            None => make_panel(*id, tx, cfg),
         })
         .collect()
 }
@@ -515,7 +566,7 @@ impl App {
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
         crate::music::session::set_player(&cfg.music.player);
-        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
+        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx, &cfg);
         config::watch::spawn(config::data_dir(), tx.clone());
         crate::render::lost::tell(hwnd);
         let mut app = App {
@@ -543,6 +594,7 @@ impl App {
             reserved: None,
             paused: false,
             polling: false,
+            music_extra_h: 0.0,
             tracking_leave: false,
             collapse_pending: false,
             panels,
@@ -953,11 +1005,38 @@ impl App {
         self.panels.iter().any(|p| p.live().is_some())
     }
 
+    fn is_focus_active(&self) -> bool {
+        self.panels.iter().any(|p| p.focus_countdown().is_some())
+    }
+
+    fn shows_focus_pill(&self) -> bool {
+        self.cfg.current.pomodoro.show_when_closed && self.is_focus_active()
+    }
+
+    fn shows_music_focus_bar(&self) -> bool {
+        self.cfg.current.music.pomodoro && self.is_focus_active()
+    }
+
+    fn music_focus_extra(&self, size: SizeClass) -> f32 {
+        if matches!(size, SizeClass::Collapsed | SizeClass::Music) && self.is_live() && self.shows_music_focus_bar() {
+            MUSIC_FOCUS_EXTRA_H
+        } else {
+            0.0
+        }
+    }
+
+    fn current_size_dip(&self, size: SizeClass) -> (f32, f32) {
+        let (w, h) = island_size_dip(&self.cfg.current.island, size);
+        (w, h + self.music_focus_extra(size))
+    }
+
     /// The size the island takes while closed.
     fn rest_size(&self) -> SizeClass {
         let island = &self.cfg.current.island;
+        let live = self.is_live();
+        let focus = focus_keeps_closed_open(live, self.shows_focus_pill(), self.shows_music_focus_bar());
         let wide_music = island.music_title || (self.cfg.current.music.lyrics && self.cfg.current.music.closed_lyrics);
-        rest_size(self.presence, self.is_live(), island.idle, island.music_line, wide_music)
+        rest_size(self.presence, live, focus, island.idle, island.music_line, wide_music)
     }
 
     /// Whether music started or ended while closed, for another size, or to
@@ -965,8 +1044,9 @@ impl App {
     fn rest_changed(&self) -> bool {
         let closed = self.size != SizeClass::Expanded && !self.size.is_popup();
         let rest = self.rest_size();
-        let seen = !unseen(rest, self.is_live(), self.cfg.current.island.idle);
-        closed && !self.paused && self.presence != Presence::Hidden && (self.size != rest || self.visual.is_seen() != seen)
+        let seen = !unseen(rest, self.is_live() || self.shows_focus_pill(), self.cfg.current.island.idle);
+        let extra_changed = (self.music_focus_extra(rest) - self.music_extra_h).abs() > 0.1;
+        closed && !self.paused && self.presence != Presence::Hidden && (self.size != rest || self.visual.is_seen() != seen || extra_changed)
     }
 
     /// The closed island takes its new size.
@@ -997,9 +1077,12 @@ impl App {
         let island = &self.cfg.current.island;
         let scale = self.monitor.scale;
         let area = self.island_area();
-        let target = island_rect(area, scale, island, size);
+        let extra = self.music_focus_extra(size);
+        let mut target = island_rect(area, scale, island, size);
+        target.bottom += (extra * scale).round() as i32;
+        self.music_extra_h = extra;
         let (radius, hang, shoulder) = shape_of(island, size, scale);
-        let seen = !unseen(size, self.is_live(), island.idle);
+        let seen = !unseen(size, self.is_live() || self.shows_focus_pill(), island.idle);
         let tsize = Vector2 { x: target.width() as f32, y: target.height() as f32 };
         let frame = frame_rect(area, scale, island);
         let moved = self.window_rect != frame;
@@ -1070,7 +1153,7 @@ impl App {
     }
 
     fn idle_hidden(&self) -> bool {
-        !allows_island_action(self.paused, self.presence) || unseen(self.size, self.is_live(), self.cfg.current.island.idle)
+        !allows_island_action(self.paused, self.presence) || unseen(self.size, self.is_live() || self.shows_focus_pill(), self.cfg.current.island.idle)
     }
 
     /// Whether a click on the closed island or the popup does something.
@@ -1127,7 +1210,7 @@ impl App {
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
         let theme = self.cfg.current.active_theme().clone();
-        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let (cw, ch) = self.current_size_dip(self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
         let sh = crate::layout::shoulder_dip(&self.cfg.current.island, self.size);
         let full = RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: ch };
@@ -1167,8 +1250,15 @@ impl App {
                     }
                 }
                 SizeClass::Idle => {
-                    let dot = panels.iter().find_map(|p| p.strip_indicator());
-                    draw_idle(p, full, &theme, date, dot, panels.iter().find_map(|p| p.countdown()), clock_scale);
+                    if self.cfg.current.pomodoro.show_when_closed
+                        && self.presence != Presence::FullscreenClock
+                        && let Some(fc) = panels.iter().find_map(|p| p.focus_countdown())
+                    {
+                        draw_focus_pill(p, full, &fc, &theme, clock_scale);
+                    } else {
+                        let dot = panels.iter().find_map(|p| p.strip_indicator());
+                        draw_idle(p, full, &theme, date, dot, panels.iter().find_map(|p| p.countdown()), clock_scale);
+                    }
                 }
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
@@ -1177,18 +1267,23 @@ impl App {
                 }
                 SizeClass::Collapsed | SizeClass::Music if live.is_some() => {
                     if let Some(l) = &live {
-                        let r = RectF { x: full.x + LIVE_PAD, y: (full.h - LIVE_ART) / 2.0, w: LIVE_ART, h: LIVE_ART };
+                        let fc = if self.cfg.current.music.pomodoro { panels.iter().find_map(|p| p.focus_countdown()) } else { None };
+                        let body = if fc.is_some() { RectF { h: (full.h - MUSIC_FOCUS_EXTRA_H).max(0.0), ..full } } else { full };
+                        let r = RectF { x: body.x + LIVE_PAD, y: (body.h - LIVE_ART) / 2.0, w: LIVE_ART, h: LIVE_ART };
                         match &l.art {
                             Some(bmp) => p.image(bmp, r, 7.0),
                             None => p.icon('\u{E8D6}', r, 13.0, l.color),
                         }
                         match live_middle(size, clock_on) {
-                            LiveMiddle::Title => draw_live_title(p, live_title_area(full), l, &theme),
+                            LiveMiddle::Title => draw_live_title(p, live_title_area(body), l, &theme, clock_on),
                             LiveMiddle::Clock => {
                                 let dot = panels.iter().find_map(|p| p.strip_indicator());
-                                draw_idle(p, live_title_area(full), &theme, date, dot, panels.iter().find_map(|p| p.countdown()), 1.0);
+                                draw_idle(p, live_title_area(body), &theme, date, dot, panels.iter().find_map(|p| p.countdown()), 1.0);
                             }
                             LiveMiddle::Empty => {}
+                        }
+                        if let Some(fc) = fc {
+                            draw_focus_bar(p, full, &fc);
                         }
                     }
                 }
@@ -1319,7 +1414,7 @@ impl App {
         if self.size != SizeClass::Expanded {
             self.hover.set_pointer(None);
         }
-        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let (cw, ch) = self.current_size_dip(self.size);
         self.hover.set_area(RectF { x: 0.0, y: 0.0, w: cw, h: ch });
         if !self.hover.sync(&self.hits) {
             return;
@@ -1340,8 +1435,7 @@ impl App {
     /// minute: when idle, or beside the music (#57).
     fn shows_clock(&self) -> bool {
         let live = self.panels.iter().any(|p| p.live().is_some());
-        self.size == SizeClass::Idle
-            || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && live_middle(self.size, self.cfg.current.music.clock) == LiveMiddle::Clock)
+        self.size == SizeClass::Idle || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && self.cfg.current.music.clock)
     }
 
     /// Use the panel rate again as soon as the tab marker settles.
@@ -1358,8 +1452,12 @@ impl App {
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
             }
-            if self.shows_clock() {
-                let counting = self.panels.iter().any(|p| p.countdown().is_some());
+            let focus_tick = !self.paused
+                && self.presence != Presence::Hidden
+                && ((self.size == SizeClass::Idle && self.shows_focus_pill())
+                    || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && self.is_live() && self.shows_music_focus_bar()));
+            if self.shows_clock() || focus_tick {
+                let counting = focus_tick || self.panels.iter().any(|p| p.countdown().is_some());
                 SetTimer(Some(self.hwnd()), TIMER_IDLE, if counting { COUNTDOWN_MS } else { clock::delay_now() }, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_IDLE);
@@ -1745,6 +1843,8 @@ impl App {
             | AppEvent::Weather { .. }
             | AppEvent::Places { .. }
             | AppEvent::TimerEnded(_)
+            | AppEvent::PomodoroEnded(_)
+            | AppEvent::TodosChanged
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged
             | AppEvent::EventSoon { .. }
@@ -1868,7 +1968,7 @@ impl App {
             self.tab_slide = TabSlide::default();
             let active_id = old_order.get(self.active).copied();
             let old = std::mem::take(&mut self.panels);
-            self.panels = arrange_panels(&new_order, old, &self.tx);
+            self.panels = arrange_panels(&new_order, old, &self.tx, cfg);
             self.active = active_id.and_then(|id| self.panels.iter().position(|p| p.id() == id)).unwrap_or(0);
         }
         self.update_foreground_watch();
@@ -3038,7 +3138,7 @@ mod tests {
         };
         flush();
         println!("flushed: {}", memory());
-        for id in [PanelId::Notes, PanelId::Music, PanelId::Search, PanelId::Ai, PanelId::Calendar, PanelId::Prayer, PanelId::Widgets, PanelId::Wallpapers, PanelId::Tools, PanelId::Shelf, PanelId::TaskMgr, PanelId::ScreenTime, PanelId::Clipboard, PanelId::Notifications, PanelId::Controls] {
+        for id in [PanelId::Notes, PanelId::Music, PanelId::Search, PanelId::Ai, PanelId::Calendar, PanelId::Prayer, PanelId::Pomodoro, PanelId::Widgets, PanelId::Wallpapers, PanelId::Tools, PanelId::Shelf, PanelId::TaskMgr, PanelId::ScreenTime, PanelId::Clipboard, PanelId::Notifications, PanelId::Controls] {
             for _ in 0..40 {
                 open();
                 app().select_tab(PanelId::Todo);
@@ -3351,6 +3451,22 @@ mod tests {
         assert_eq!(joined(&mut half, 0xD83D), None);
         assert_eq!(joined(&mut half, u16::from(b'b')), Some('b'));
         assert_eq!(joined(&mut half, 0xDC4D), None);
+    }
+
+    #[test]
+    fn pomodoro_only_keeps_music_pill_open_when_music_pomodoro_is_on() {
+        assert!(!focus_keeps_closed_open(true, true, false));
+        assert!(focus_keeps_closed_open(true, false, true));
+        assert!(focus_keeps_closed_open(false, true, false));
+    }
+
+    #[test]
+    fn focus_bar_sits_below_music_lyrics_and_scales_with_fraction() {
+        let full = RectF { x: 0.0, y: 0.0, w: 350.0, h: 38.0 + MUSIC_FOCUS_EXTRA_H };
+        let (track, fill) = focus_bar_rects(full, 0.5);
+        assert!(track.y >= 38.0);
+        assert!(track.y + track.h <= full.h - 2.5);
+        assert!((fill.w - track.w * 0.5).abs() < 0.01);
     }
 
     #[test]

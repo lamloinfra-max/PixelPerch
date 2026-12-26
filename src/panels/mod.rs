@@ -17,6 +17,7 @@ pub enum PanelId {
     Calendar,
     Prayer,
     Todo,
+    Pomodoro,
     Notes,
     Widgets,
     Wallpapers,
@@ -38,6 +39,7 @@ impl PanelId {
             PanelId::Calendar => "calendar",
             PanelId::Prayer => "prayer",
             PanelId::Todo => "todo",
+            PanelId::Pomodoro => "pomodoro",
             PanelId::Notes => "notes",
             PanelId::Widgets => "widgets",
             PanelId::Wallpapers => "wallpapers",
@@ -59,6 +61,7 @@ impl PanelId {
             "calendar" => Some(PanelId::Calendar),
             "prayer" => Some(PanelId::Prayer),
             "todo" => Some(PanelId::Todo),
+            "pomodoro" => Some(PanelId::Pomodoro),
             "notes" => Some(PanelId::Notes),
             "widgets" => Some(PanelId::Widgets),
             "wallpapers" => Some(PanelId::Wallpapers),
@@ -82,6 +85,7 @@ impl PanelId {
             PanelId::Calendar => k!("Calendar"),
             PanelId::Prayer => k!("Prayer"),
             PanelId::Todo => k!("Todo"),
+            PanelId::Pomodoro => k!("Pomodoro"),
             PanelId::Notes => k!("Notes"),
             PanelId::Widgets => k!("Widgets"),
             PanelId::Wallpapers => k!("Wallpapers"),
@@ -104,6 +108,7 @@ impl PanelId {
             PanelId::Calendar => '\u{E787}',
             PanelId::Prayer => '\u{E708}',
             PanelId::Todo => '\u{E73A}',
+            PanelId::Pomodoro => '\u{F272}',
             PanelId::Notes => '\u{E70B}',
             PanelId::Widgets => '\u{ECA5}',
             PanelId::Wallpapers => '\u{E91B}',
@@ -151,6 +156,17 @@ pub struct Ctx<'a> {
     pub tx: &'a EventSender,
     pub hwnd: HWND,
     pub dev: &'a RenderDevice,
+}
+
+/// Active focus timer shown on the closed island (compact focus pill when
+/// idle, or a thin bottom progress line under music/lyrics).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusCountdown {
+    pub text: String,
+    pub fraction: f32,
+    pub color: Rgba,
+    pub running: bool,
+    pub glyph: char,
 }
 
 /// A small live indicator shown on the collapsed strip (music playing, unread dot).
@@ -228,6 +244,10 @@ pub trait Panel {
     }
     /// A countdown to show on the closed island while nothing plays.
     fn countdown(&self) -> Option<String> {
+        None
+    }
+    /// Active focus timer for the closed island.
+    fn focus_countdown(&self) -> Option<FocusCountdown> {
         None
     }
     /// Something live to show on the closed island (music playing).

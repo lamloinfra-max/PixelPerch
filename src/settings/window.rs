@@ -35,6 +35,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
 use super::apps::{self, AppsHit};
 use super::calendars::{self, CalHit, PROVIDERS};
+use super::pomodoro;
 use super::edit::{SaveError, toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
 use super::model::{Control, Page, Row, cards, chosen_language, languages, needs, pages, slider_toml, slider_value, toggle_panel};
@@ -72,8 +73,8 @@ const BOTTOM_ROOM: f32 = 28.0;
 const WHEEL_STEP: f32 = 60.0;
 /// The sidebar's pages: where the first is, how far apart, how tall.
 const NAV_TOP: f32 = 82.0;
-const NAV_STEP: f32 = 40.0;
-const NAV_H: f32 = 36.0;
+const NAV_STEP: f32 = 37.0;
+const NAV_H: f32 = 34.0;
 /// From the window's side to a sidebar line.
 const NAV_X: f32 = 8.0;
 /// A sidebar line's icon, and the accent bar of the chosen one.
@@ -121,6 +122,7 @@ enum Hit {
     InstallUpdate,
     Cal(CalHit),
     Apps(AppsHit),
+    Pomodoro(pomodoro::Hit),
 }
 
 /// Looks again while a calendar link is being checked.
@@ -164,6 +166,9 @@ struct View {
     provider: usize,
     /// What the last Paste link found wrong.
     apps_said: Option<&'static str>,
+    pomo_range_30: bool,
+    pomo_confirm_reset: bool,
+    pomo_history: crate::pomodoro::history::History,
     /// Why the last change wasn't saved, until one is.
     unsaved: Option<String>,
     /// The mouse, for what lights up under it.
@@ -350,7 +355,7 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
-            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, unsaved: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None },
+            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, apps_said: None, pomo_range_30: false, pomo_confirm_reset: false, pomo_history: crate::pomodoro::history::History::load(&config::data_dir().join("pomodoro.json")), unsaved: None, ptr: Pointer::default(), size: (0.0, 0.0), flip: None },
             hits: Vec::new(),
             finger: None,
             tracking: false,
@@ -596,6 +601,10 @@ impl Win {
                 self.view.page = i;
                 self.view.scroll = 0.0;
                 self.view.apps_said = None;
+                self.view.pomo_confirm_reset = false;
+                if self.view.pages[i].rows.iter().any(|r| matches!(r.control, Control::PomodoroDashboard)) {
+                    self.view.pomo_history = crate::pomodoro::history::History::load(&config::data_dir().join("pomodoro.json"));
+                }
                 if self.view.pages[i].rows.iter().any(|r| matches!(r.control, Control::AiAdd)) {
                     // What was installed since is found too.
                     apps::look_again();
@@ -610,6 +619,12 @@ impl Win {
                 match needs(t, k, on) {
                     Some(other) => self.write_all(t, &[(k, &value), (other, "true")]),
                     None => self.write(t, k, &value),
+                }
+                if on
+                    && self.view.cfg.island.music_line
+                    && matches!((t, k), ("music", "closed_lyrics") | ("music", "clock") | ("island", "music_title"))
+                {
+                    self.write("island", "music_line", "false");
                 }
             }
             Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
@@ -662,6 +677,21 @@ impl Win {
             }
             Hit::Cal(h) => self.on_calendar(h),
             Hit::Apps(h) => self.on_apps(h),
+            Hit::Pomodoro(h) => match h {
+                pomodoro::Hit::Range30(on) => {
+                    self.view.pomo_range_30 = on;
+                    self.view.pomo_confirm_reset = false;
+                }
+                pomodoro::Hit::Reset => {
+                    if !self.view.pomo_confirm_reset {
+                        self.view.pomo_confirm_reset = true;
+                    } else {
+                        self.view.pomo_history = crate::pomodoro::history::History::default();
+                        self.view.pomo_history.save(&config::data_dir().join("pomodoro.json"));
+                        self.view.pomo_confirm_reset = false;
+                    }
+                }
+            },
         }
         self.redraw();
     }
@@ -964,6 +994,11 @@ impl View {
                 calendars::draw(p, &self.ptr, r, self.provider, &mut cal);
                 hits.extend(cal.into_iter().map(|(r, h)| (r, Hit::Cal(h))));
             }
+            Control::PomodoroDashboard => {
+                let mut ph = Vec::new();
+                pomodoro::draw(p, &self.ptr, r, &self.pomo_history, self.cfg.pomodoro.daily_goal, self.pomo_range_30, self.pomo_confirm_reset, &mut ph);
+                hits.extend(ph.into_iter().map(|(r, h)| (r, Hit::Pomodoro(h))));
+            }
             Control::AiAssistants | Control::AiAdd | Control::Player => {
                 let mut got = Vec::new();
                 match row.control {
@@ -1203,6 +1238,7 @@ fn row_height(r: &Row, w: f32, cfg: &Config) -> f32 {
             112.0 + rows as f32 * BUTTON_ROW
         }
         Control::Calendars => calendars::height(feeds::feeds().len()),
+        Control::PomodoroDashboard => pomodoro::height(),
         Control::Language => language_height(w),
         _ if r.desc.is_empty() => ROW_H,
         _ => ROW_DESC_H,
@@ -1406,7 +1442,7 @@ mod tests {
     fn view(title: &str, ptr: Pointer) -> View {
         let pages = pages();
         let page = pages.iter().position(|p| p.title == title).expect("page");
-        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, apps_said: None, unsaved: None, ptr, size: (W, H), flip: None };
+        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, apps_said: None, pomo_range_30: false, pomo_confirm_reset: false, pomo_history: crate::pomodoro::history::History::default(), unsaved: None, ptr, size: (W, H), flip: None };
         v.clamp_scroll();
         v
     }

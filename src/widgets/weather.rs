@@ -200,6 +200,11 @@ fn locate(net: &Net, asked: &str) -> windows::core::Result<Result<Place, Trouble
     Ok(hits.into_iter().next().map(|h| h.place).ok_or(Trouble::NoSuchPlace))
 }
 
+/// Resolves a user-typed or chosen place into `(display_name, lat, lon)`.
+pub fn locate_place(net: &Net, asked: &str) -> windows::core::Result<Result<(String, f64, f64), Trouble>> {
+    Ok(locate(net, asked)?.map(|p| (p.name, p.at.0, p.at.1)))
+}
+
 fn look_up(asked: &str) -> windows::core::Result<Result<Report, Trouble>> {
     let net = Net::new()?;
     let place = match locate(&net, asked)? {

@@ -774,10 +774,7 @@ The backup couldn't be restored. Nothing was changed.	バックアップを復�
 Do not disturb	応答不可
 Ashar	Ashar
 Change city	Change city
-Choose your city in Indonesia	Choose your city in Indonesia
-City or regency (e.g. Jakarta)	City or regency (e.g. Jakarta)
 Could not load prayer times	Could not load prayer times
-Could not reach MyQuran	Could not reach MyQuran
 Dzuhur	Dzuhur
 Imsak	Imsak
 Isya	Isya
@@ -795,3 +792,42 @@ Subuh	Subuh
 Terbit	Terbit
 Time for {}	Time for {}
 {} in {} min	{} in {} min
+Auto-start next session	Auto-start next session
+Break over	Break over
+Focus	Focus
+Focus complete	Focus complete
+Focus duration	Focus duration
+Long break	Long break
+Next: {} ({} min)	Next: {} ({} min)
+No open tasks in Todo	No open tasks in Todo
+Pomodoro	Pomodoro
+Sessions before long break	Sessions before long break
+Short break	Short break
+Sound when session ends	Sound when session ends
+Start the next focus or break automatically	Start the next focus or break automatically
+Today: {} · {} min	Today: {} · {} min
+What are you focusing on?	What are you focusing on?
+Keep a compact focus pill visible while running, even when hidden or slim	Keep a compact focus pill visible while running, even when hidden or slim
+On the closed island, as a thin countdown line below the lyrics	On the closed island, as a thin countdown line below the lyrics
+Pomodoro bar while music plays	Pomodoro bar while music plays
+Show Pomodoro on closed island	Show Pomodoro on closed island
+30 Days	30 Days
+Click again to reset	Click again to reset
+Daily goal	Daily goal
+Focus analytics	Focus analytics
+Focus analytics, timers and breaks	Focus analytics, timers and breaks
+Focus time	Focus time
+Last 30 days	Last 30 days
+Last 7 days	Last 7 days
+Less	Less
+More	More
+Reset history	Reset history
+Streak	Streak
+Target focus sessions per day	Target focus sessions per day
+Total sessions	Total sessions
+{} / {} sessions	{} / {} sessions
+{} d	{} d
+
+7 Days	7 Days
+
+Choose your city	Choose your city

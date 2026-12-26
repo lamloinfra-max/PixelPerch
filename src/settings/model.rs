@@ -46,6 +46,8 @@ pub enum Control {
     Updates,
     /// Calendars followed by their link, and how to add one.
     Calendars,
+    /// Pomodoro analytics dashboard card.
+    PomodoroDashboard,
     /// The AI tab's assistants, each shown or hidden; the user's own with × (#27).
     AiAssistants,
     /// Assistants found on this PC, and Paste link.
@@ -88,6 +90,7 @@ impl Control {
                 | Control::Backup
                 | Control::Updates
                 | Control::Calendars
+                | Control::PomodoroDashboard
                 | Control::Language
                 | Control::AiAssistants
                 | Control::AiAdd
@@ -595,6 +598,11 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row(k!("Island in the music's colour"), k!("While something plays"), toggle("music", "tint", |c| c.music.tint)),
                 row(k!("Clock while music plays"), k!("On the closed island, between the cover and the bars"), toggle("music", "clock", |c| c.music.clock)),
+                row(
+                    k!("Pomodoro bar while music plays"),
+                    k!("On the closed island, as a thin countdown line below the lyrics"),
+                    toggle("music", "pomodoro", |c| c.music.pomodoro),
+                ),
                 row(k!("Only icons on the buttons"), k!("Under the record: the apps' icons, without their names"), toggle("music", "icons_only", |c| c.music.icons_only)),
                 row(k!("Player to follow"), k!("When several apps have music, the island shows this one"), Control::Player),
             ],
@@ -609,6 +617,27 @@ pub fn pages() -> Vec<Page> {
                 row(k!("A note before events"), k!("On the island, 10 minutes before each one starts"), toggle("calendar", "notes", |c| c.calendar.notes)),
                 row(k!("Prayer time reminders"), k!("Show a popup on the island at each prayer time"), toggle("prayer", "reminders", |c| c.prayer.reminders)).apart(),
                 row(k!("Remind before prayer"), k!("Minutes before each prayer; 0 turns it off"), slider("prayer", "remind_before_min", 0.0, 30.0, 5.0, " min", |c| c.prayer.remind_before_min as f32)),
+            ],
+        },
+        Page {
+            title: k!("Pomodoro"),
+            glyph: '\u{F272}',
+            subtitle: k!("Focus analytics, timers and breaks"),
+            colour: Rgba(0xFF, 0x6B, 0x62, 0xFF),
+            rows: vec![
+                row(k!("Focus analytics"), "", Control::PomodoroDashboard),
+                row(k!("Focus duration"), "", slider("pomodoro", "focus_min", 5.0, 60.0, 5.0, " min", |c| c.pomodoro.focus_min as f32)).apart(),
+                row(k!("Short break"), "", slider("pomodoro", "short_break_min", 1.0, 30.0, 1.0, " min", |c| c.pomodoro.short_break_min as f32)),
+                row(k!("Long break"), "", slider("pomodoro", "long_break_min", 5.0, 45.0, 5.0, " min", |c| c.pomodoro.long_break_min as f32)),
+                row(k!("Sessions before long break"), "", slider("pomodoro", "cycles", 2.0, 8.0, 1.0, "", |c| c.pomodoro.cycles as f32)),
+                row(k!("Daily goal"), k!("Target focus sessions per day"), slider("pomodoro", "daily_goal", 1.0, 16.0, 1.0, "", |c| c.pomodoro.daily_goal as f32)),
+                row(k!("Auto-start next session"), k!("Start the next focus or break automatically"), toggle("pomodoro", "auto_start", |c| c.pomodoro.auto_start)).apart(),
+                row(k!("Sound when session ends"), "", toggle("pomodoro", "sound", |c| c.pomodoro.sound)),
+                row(
+                    k!("Show Pomodoro on closed island"),
+                    k!("Keep a compact focus pill visible while running, even when hidden or slim"),
+                    toggle("pomodoro", "show_when_closed", |c| c.pomodoro.show_when_closed),
+                ),
             ],
         },
         Page {

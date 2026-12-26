@@ -32,6 +32,8 @@ pub enum PopupKind {
     Reminder { what: String, when: String },
     /// A prayer time alert from the Prayer tab.
     Prayer { title: String, detail: String },
+    /// A Pomodoro phase completion alert.
+    Pomodoro { title: String, detail: String },
     /// `aumid`: the app it came from, opened by a click (empty: unknown).
     Notification { app: String, title: String, body: String, aumid: String },
     /// Something the Tools tab has done (or couldn't do).
@@ -41,6 +43,7 @@ pub enum PopupKind {
 const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
 const REMINDER_MS: u64 = 12_000;
+const PRAYER_MS: u64 = 15_000;
 const LONG_MS: u64 = 3000;
 
 impl PopupKind {
@@ -48,8 +51,9 @@ impl PopupKind {
     fn duration(&self, configured: u64) -> u64 {
         match self {
             PopupKind::Error(_) => ERROR_MS,
-            PopupKind::Timer { .. } => TIMER_MS,
-            PopupKind::Reminder { .. } | PopupKind::Prayer { .. } => REMINDER_MS,
+            PopupKind::Timer { .. } | PopupKind::Pomodoro { .. } => TIMER_MS,
+            PopupKind::Reminder { .. } => REMINDER_MS,
+            PopupKind::Prayer { .. } => PRAYER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
@@ -59,7 +63,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Prayer { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Prayer { .. } | PopupKind::Pomodoro { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
                 SizeClass::Popup
             },
         }
@@ -72,7 +76,7 @@ impl PopupKind {
 
     /// Waits until it can be seen, when the island is hidden or open.
     pub fn can_wait(&self) -> bool {
-        matches!(self, PopupKind::Reminder { .. } | PopupKind::Prayer { .. })
+        matches!(self, PopupKind::Reminder { .. } | PopupKind::Prayer { .. } | PopupKind::Pomodoro { .. })
     }
 
     /// `other` takes its place; two reminders both show.
@@ -210,6 +214,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         PopupKind::Timer { minutes } => ('\u{E916}', tr("Time's up").into(), trf("Your {} minute timer", &[minutes]), None),
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Prayer { title, detail } => ('\u{E708}', title.clone(), detail.clone(), None),
+        PopupKind::Pomodoro { title, detail } => ('\u{F272}', title.clone(), detail.clone(), None),
         PopupKind::Notification { app, title, body, .. } => {
             let (head, line) = notification_lines(app, title, body);
             ('\u{EA8F}', head, line, None)

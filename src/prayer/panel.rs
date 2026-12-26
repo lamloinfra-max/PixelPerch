@@ -1,17 +1,19 @@
-//! The Prayer tab: Kemenag RI prayer times (MyQuran v2), Hijri date, and
-//! next-prayer countdown.
+//! The Prayer tab: Kemenag RI prayer times (Aladhan coordinate API), Hijri
+//! date, and next-prayer countdown, sharing the Weather location (`widgets.place`).
 
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use super::News;
-use super::api::{self, City, DaySchedule, Trouble, format_hhmm};
+use super::api::{self, DaySchedule, Trouble, format_hhmm, place_key};
 use super::cache::Cache;
 use super::hijri::HijriDate;
 use super::remind::{PrayerKind, ReminderTracker, Waiter, format_countdown, next_prayer, now_seconds_today};
 use crate::calendar::dates::Day;
-use crate::config::{Rgba, data_dir};
+use crate::config::{Config, Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
@@ -21,6 +23,7 @@ use crate::settings::edit::{save_key, toml_string};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::widgets::weather;
 
 const GAP: f32 = 12.0;
 const PAD: f32 = 14.0;
@@ -44,8 +47,8 @@ pub enum PrayerAction {
 }
 
 pub struct PrayerPanel {
-    city_id: String,
-    city_name: String,
+    place: String,
+    display_name: String,
     reminders_on: bool,
     remind_before_min: u16,
     selected_day: Day,
@@ -55,7 +58,7 @@ pub struct PrayerPanel {
     field: Field,
     editing: bool,
     searching: Option<String>,
-    choices: Vec<City>,
+    choices: Vec<String>,
     fetching_month: Option<(String, i32, u8)>,
     trouble: Option<Trouble>,
     tracker: ReminderTracker,
@@ -72,14 +75,38 @@ fn style(size: f32, weight: u16, color: Rgba) -> TextStyle {
     TextStyle { size, weight, color, ..TextStyle::default() }
 }
 
+/// Uses `widgets.place` first, falling back to legacy `prayer.city_name`
+/// (stripping `"KOTA "` / `"KAB. "`) for existing configs.
+pub fn effective_place(widgets_place: &str, legacy_city_name: &str) -> String {
+    let w = widgets_place.trim();
+    if !w.is_empty() {
+        return w.to_string();
+    }
+    let leg = legacy_city_name.trim();
+    if leg.is_empty() {
+        return String::new();
+    }
+    let upper = leg.to_ascii_uppercase();
+    for prefix in ["KOTA ", "KAB. ", "KAB "] {
+        if upper.starts_with(prefix) {
+            return leg[prefix.len()..].trim().to_string();
+        }
+    }
+    leg.to_string()
+}
+
+fn short_place_name(place: &str) -> String {
+    place.split(',').next().unwrap_or(place).trim().to_string()
+}
+
 impl PrayerPanel {
-    pub fn new(tx: EventSender) -> Self {
+    pub fn new(tx: EventSender, cfg: &Config) -> Self {
         let today = Day::today();
         let path = data_dir().join("prayer-cache.json");
         let cache = Cache::load(&path);
-        Self {
-            city_id: String::new(),
-            city_name: String::new(),
+        let mut p = Self {
+            place: String::new(),
+            display_name: String::new(),
             reminders_on: true,
             remind_before_min: 10,
             selected_day: today,
@@ -96,50 +123,68 @@ impl PrayerPanel {
             waiter: Waiter::default(),
             popups: Vec::new(),
             tx,
+        };
+        p.apply_cfg(cfg);
+        p
+    }
+
+    fn key(&self) -> String {
+        place_key(&self.place)
+    }
+
+    fn apply_cfg(&mut self, cfg: &Config) {
+        let next_place = effective_place(&cfg.widgets.place, &cfg.prayer.city_name);
+        if self.place != next_place {
+            self.place = next_place.clone();
+            self.display_name = self
+                .cache
+                .month(&self.key(), self.selected_day.year, self.selected_day.month)
+                .map(|m| m.city_name.clone())
+                .unwrap_or_else(|| short_place_name(&next_place));
+            self.fetching_month = None;
+            self.trouble = None;
         }
+        self.reminders_on = cfg.prayer.reminders;
+        self.remind_before_min = cfg.prayer.remind_before_min;
+        self.waiter.set_active(self.reminders_on && !self.place.is_empty(), &self.tx);
     }
 
     fn sync_cfg(&mut self, ctx: &Ctx) {
-        let cfg = &ctx.cfg.prayer;
-        self.city_id = cfg.city_id.clone();
-        self.city_name = cfg.city_name.clone();
-        self.reminders_on = cfg.reminders;
-        self.remind_before_min = cfg.remind_before_min;
-        self.waiter.set_active(self.reminders_on && !self.city_id.is_empty(), ctx.tx);
+        self.apply_cfg(ctx.cfg);
     }
 
     fn ensure_month(&mut self, year: i32, month: u8) {
-        if self.city_id.is_empty() {
+        if self.place.is_empty() {
             return;
         }
-        if self.cache.month(&self.city_id, year, month).is_some() {
+        let k = self.key();
+        if self.cache.month(&k, year, month).is_some() {
             self.trouble = None;
             return;
         }
-        let key = (self.city_id.clone(), year, month);
-        if self.fetching_month.as_ref() == Some(&key) {
+        let req = (k, year, month);
+        if self.fetching_month.as_ref() == Some(&req) {
             return;
         }
-        self.fetching_month = Some(key);
+        self.fetching_month = Some(req);
         self.trouble = None;
-        api::fetch_month(self.city_id.clone(), self.city_name.clone(), year, month, self.tx.clone());
+        api::fetch_month(self.place.clone(), year, month, self.tx.clone());
     }
 
-    fn select_city(&mut self, city: City) {
-        self.city_id = city.id.clone();
-        self.city_name = city.name.clone();
+    fn save_place(&mut self, place: String) {
+        let trimmed = place.trim().to_string();
+        if let Err(e) = save_key("widgets", "place", &toml_string(&trimmed)) {
+            crate::log::debug(&e.to_string());
+        }
+        self.place = trimmed.clone();
+        self.display_name = short_place_name(&trimmed);
         self.editing = false;
         self.field.release();
         self.choices.clear();
         self.searching = None;
+        self.fetching_month = None;
         self.trouble = None;
-        if let Err(e) = save_key("prayer", "city_id", &toml_string(&self.city_id)) {
-            crate::log::debug(&e.to_string());
-        }
-        if let Err(e) = save_key("prayer", "city_name", &toml_string(&self.city_name)) {
-            crate::log::debug(&e.to_string());
-        }
-        self.waiter.set_active(self.reminders_on && !self.city_id.is_empty(), &self.tx);
+        self.waiter.set_active(self.reminders_on && !self.place.is_empty(), &self.tx);
         self.ensure_month(self.selected_day.year, self.selected_day.month);
     }
 
@@ -153,12 +198,12 @@ impl PrayerPanel {
         p.round_rect(area, RADIUS, faint(theme.text, TILE_ALPHA));
         let inner = RectF { x: area.x + PAD, y: area.y + PAD, w: area.w - PAD * 2.0, h: area.h - PAD * 2.0 };
 
-        let title = if self.city_id.is_empty() { tr("Choose your city in Indonesia") } else { tr("Change city") };
+        let title = if self.place.is_empty() { tr("Choose your city") } else { tr("Change city") };
         p.text(title, RectF { h: 20.0, ..inner }, &style(13.0, 600, theme.text));
 
         let box_r = RectF { x: inner.x, y: inner.y + 26.0, w: inner.w, h: 30.0 };
         p.round_rect(box_r, box_r.h / 2.0, faint(theme.text, if self.field.active() { 0x2C } else { BUTTON_ALPHA }));
-        self.field.draw(p, RectF { x: box_r.x + 12.0, w: box_r.w - 24.0, ..box_r }, tr("City or regency (e.g. Jakarta)"), 12.5);
+        self.field.draw(p, RectF { x: box_r.x + 12.0, w: box_r.w - 24.0, ..box_r }, tr("Town or city"), 12.5);
         hits.push(HitRegion { rect: box_r, action: Action::Prayer(PrayerAction::EditCity), drag: false });
 
         let mut y = box_r.y + box_r.h + 10.0;
@@ -169,18 +214,18 @@ impl PrayerPanel {
         if let Some(t) = self.trouble {
             let msg = match t {
                 Trouble::NotFound => tr("No matching city found"),
-                Trouble::Offline => tr("Could not reach MyQuran"),
+                Trouble::Offline => tr("Could not load prayer times"),
             };
             p.text(msg, RectF { x: inner.x, y, w: inner.w, h: 20.0 }, &style(12.0, 400, theme.subtext));
             return;
         }
-        for (i, city) in self.choices.iter().enumerate() {
+        for (i, name) in self.choices.iter().enumerate() {
             if y + 26.0 > inner.y + inner.h {
                 break;
             }
             let row = RectF { x: inner.x, y, w: inner.w, h: 24.0 };
             p.round_rect(row, 8.0, faint(theme.text, BUTTON_ALPHA));
-            p.text(&city.name, RectF { x: row.x + 10.0, w: row.w - 20.0, ..row }, &style(12.0, 500, theme.text));
+            p.text(name, RectF { x: row.x + 10.0, w: row.w - 20.0, ..row }, &style(12.0, 500, theme.text));
             hits.push(HitRegion { rect: row, action: Action::Prayer(PrayerAction::ChooseCity(i)), drag: false });
             y += 28.0;
         }
@@ -195,16 +240,16 @@ impl PrayerPanel {
         p.round_rect(left, RADIUS, faint(theme.text, TILE_ALPHA));
         p.round_rect(right, RADIUS, faint(theme.text, TILE_ALPHA));
 
-        // Left column: city header, countdown, Gregorian + Hijri date, day navigation
         let li = RectF { x: left.x + PAD, y: left.y + PAD, w: left.w - PAD * 2.0, h: left.h - PAD * 2.0 };
         let edit_btn = RectF { x: li.x + li.w - 24.0, y: li.y, w: 24.0, h: 24.0 };
         p.round_rect(edit_btn, 12.0, faint(theme.text, BUTTON_ALPHA));
         p.icon(GLYPH_EDIT, edit_btn, 12.0, theme.text);
         hits.push(HitRegion { rect: edit_btn, action: Action::Prayer(PrayerAction::EditCity), drag: false });
-        p.text(&self.city_name, RectF { x: li.x, y: li.y, w: li.w - 30.0, h: 24.0 }, &style(13.0, 600, theme.text));
+        p.text(&self.display_name, RectF { x: li.x, y: li.y, w: li.w - 30.0, h: 24.0 }, &style(13.0, 600, theme.text));
 
-        let today_sched = self.cache.day(&self.city_id, today);
-        let tomorrow_sched = self.cache.day(&self.city_id, Day::from_number(today.number() + 1));
+        let k = self.key();
+        let today_sched = self.cache.day(&k, today);
+        let tomorrow_sched = self.cache.day(&k, Day::from_number(today.number() + 1));
         let next = today_sched.and_then(|s| next_prayer(s, tomorrow_sched, now_sec));
 
         if let Some(n) = next {
@@ -236,9 +281,8 @@ impl PrayerPanel {
         p.icon(GLYPH_NEXT, next_r, 11.0, theme.text);
         hits.push(HitRegion { rect: next_r, action: Action::Prayer(PrayerAction::NextDay), drag: false });
 
-        // Right column: 7 prayer times for selected_day
         let ri = RectF { x: right.x + PAD, y: right.y + 10.0, w: right.w - PAD * 2.0, h: right.h - 20.0 };
-        if let Some(sched) = self.cache.day(&self.city_id, self.selected_day) {
+        if let Some(sched) = self.cache.day(&k, self.selected_day) {
             let row_h = (ri.h / PrayerKind::ALL.len() as f32).min(26.0);
             let highlight = if self.selected_day == today { next.filter(|n| !n.tomorrow).map(|n| n.kind) } else { None };
             for (i, kind) in PrayerKind::ALL.iter().enumerate() {
@@ -286,7 +330,7 @@ impl Panel for PrayerPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        (!self.city_id.is_empty() && !self.editing).then_some(TICK_MS)
+        (!self.place.is_empty() && !self.editing).then_some(TICK_MS)
     }
 
     fn holds_open(&self) -> bool {
@@ -300,11 +344,13 @@ impl Panel for PrayerPanel {
         match c {
             '\r' => {
                 let q = self.field.text.trim().to_string();
-                if !q.is_empty() {
+                if q.contains(',') {
+                    self.save_place(q);
+                } else if !q.is_empty() {
                     self.searching = Some(q.clone());
                     self.choices.clear();
                     self.trouble = None;
-                    api::search_cities(q, ctx.tx.clone());
+                    weather::find(q, ctx.tx.clone());
                 }
             }
             '\x1b' => self.stop_editing(),
@@ -322,8 +368,8 @@ impl Panel for PrayerPanel {
                 self.field.focus(ctx.hwnd);
             }
             PrayerAction::ChooseCity(i) => {
-                if let Some(city) = self.choices.get(*i).cloned() {
-                    self.select_city(city);
+                if let Some(name) = self.choices.get(*i).cloned() {
+                    self.save_place(name);
                 }
             }
             PrayerAction::PrevDay => {
@@ -353,30 +399,29 @@ impl Panel for PrayerPanel {
                 self.ensure_month(self.selected_day.year, self.selected_day.month);
                 true
             }
-            AppEvent::Prayer(News::Cities { asked, answer }) => {
-                if self.searching.as_deref() != Some(asked.as_str()) {
-                    return false;
-                }
+            AppEvent::Places { asked, names } if self.searching.as_deref() == Some(asked.as_str()) => {
                 self.searching = None;
-                match answer {
-                    Ok(list) if list.len() == 1 => self.select_city(list[0].clone()),
-                    Ok(list) => {
-                        self.choices = list.clone();
-                        self.trouble = None;
-                    }
-                    Err(t) => {
-                        self.choices.clear();
-                        self.trouble = Some(*t);
-                    }
+                if names.len() > 1 {
+                    self.choices = names.clone();
+                    self.trouble = None;
+                } else if names.len() == 1 {
+                    self.save_place(names[0].clone());
+                } else {
+                    self.choices.clear();
+                    self.trouble = Some(Trouble::NotFound);
                 }
                 true
             }
-            AppEvent::Prayer(News::Month { city_id, year, month, answer, .. }) => {
-                if self.fetching_month.as_ref() == Some(&(city_id.clone(), *year, *month)) {
+            AppEvent::Prayer(News::Month { place, year, month, answer }) => {
+                let req = (place_key(place), *year, *month);
+                if self.fetching_month.as_ref() == Some(&req) {
                     self.fetching_month = None;
                 }
                 match answer {
                     Ok(sched) => {
+                        if req.0 == self.key() {
+                            self.display_name = sched.city_name.clone();
+                        }
                         self.cache.put(sched.clone());
                         if let Some(path) = &self.cache_path {
                             self.cache.save(path);
@@ -388,21 +433,28 @@ impl Panel for PrayerPanel {
                 true
             }
             AppEvent::Prayer(News::Tick) => {
-                if !self.reminders_on || self.city_id.is_empty() {
+                if !self.reminders_on || self.place.is_empty() {
                     return false;
                 }
                 let today = Day::today();
                 self.ensure_month(today.year, today.month);
-                if let Some(sched) = self.cache.day(&self.city_id, today) {
+                if let Some(sched) = self.cache.day(&self.key(), today) {
                     let now_min = (now_seconds_today() / 60) as u16;
-                    for alert in self.tracker.take_due(today, sched, now_min, self.remind_before_min) {
-                        let title = if alert.before_min > 0 {
-                            trf("{} in {} min", &[&tr(alert.kind.label()), &alert.before_min])
-                        } else {
-                            trf("Time for {}", &[&tr(alert.kind.label())])
-                        };
-                        let detail = format!("{} · {}", self.city_name, format_hhmm(alert.at_min));
-                        self.popups.push(PopupKind::Prayer { title, detail });
+                    let alerts = self.tracker.take_due(today, sched, now_min, self.remind_before_min);
+                    if !alerts.is_empty() {
+                        let city = if self.display_name.is_empty() { short_place_name(&self.place) } else { self.display_name.clone() };
+                        for alert in alerts {
+                            let title = if alert.before_min > 0 {
+                                trf("{} in {} min", &[&tr(alert.kind.label()), &alert.before_min])
+                            } else {
+                                trf("Time for {}", &[&tr(alert.kind.label())])
+                            };
+                            let detail = format!("{} · {}", city, format_hhmm(alert.at_min));
+                            self.popups.push(PopupKind::Prayer { title, detail });
+                        }
+                        unsafe {
+                            let _ = MessageBeep(MB_ICONINFORMATION);
+                        }
                     }
                 }
                 false
@@ -416,7 +468,7 @@ impl Panel for PrayerPanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-        if self.editing || self.city_id.is_empty() {
+        if self.editing || self.place.is_empty() {
             self.draw_city_picker(p, area, hits);
         } else {
             self.draw_schedule(p, area, hits, Day::today(), now_seconds_today());
@@ -430,17 +482,25 @@ mod tests {
     use crate::prayer::api::MonthSchedule;
 
     #[test]
+    fn effective_place_prefers_widgets_and_cleans_legacy_prefix() {
+        assert_eq!(effective_place("Jakarta, Indonesia", "KOTA BANDUNG"), "Jakarta, Indonesia");
+        assert_eq!(effective_place("", "KOTA BANDUNG"), "BANDUNG");
+        assert_eq!(effective_place(" ", "KAB. KEDIRI"), "KEDIRI");
+        assert_eq!(effective_place("", ""), "");
+    }
+
+    #[test]
     #[ignore]
     fn picture_prayer() {
         let (tx, _rx) = EventSender::new(HWND::default());
-        let mut p = PrayerPanel::new(tx);
-        p.city_id = "1301".into();
-        p.city_name = "KOTA JAKARTA".into();
+        let mut p = PrayerPanel::new(tx, &Config::default());
+        p.place = "Jakarta, Indonesia".into();
+        p.display_name = "Jakarta".into();
         let today = Day::today();
         p.selected_day = today;
         p.cache.put(MonthSchedule {
-            city_id: "1301".into(),
-            city_name: "KOTA JAKARTA".into(),
+            city_id: place_key(&p.place),
+            city_name: "Jakarta".into(),
             year: today.year,
             month: today.month,
             days: vec![DaySchedule {
