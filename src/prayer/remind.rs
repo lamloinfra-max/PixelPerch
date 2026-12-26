@@ -1,5 +1,6 @@
 //! Next prayer calculation, countdown formatting, and background reminders.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -190,58 +191,72 @@ pub fn next_alert_at(
     }
 }
 
-static WAIT: AtomicU64 = AtomicU64::new(0);
-
 #[derive(Default)]
 pub struct Waiter {
+    counter: Arc<AtomicU64>,
     target: Option<i64>,
     running: bool,
 }
 
 impl Waiter {
+    fn arm(&mut self, target: Option<i64>, spawn: impl FnOnce(Arc<AtomicU64>, u64) -> std::io::Result<()>) {
+        let run_id = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
+        match spawn(Arc::clone(&self.counter), run_id) {
+            Ok(()) => {
+                self.running = true;
+                self.target = target;
+            }
+            Err(e) => {
+                crate::log::debug(&format!("prayer waiter spawn failed: {e}"));
+                self.running = false;
+                self.target = None;
+            }
+        }
+    }
+
     pub fn schedule_at(&mut self, at_min: i64, tx: &EventSender) {
         if self.running && self.target == Some(at_min) {
             return;
         }
-        self.running = true;
-        self.target = Some(at_min);
-        let run_id = WAIT.fetch_add(1, Ordering::SeqCst) + 1;
         let tx = tx.clone();
-        let _ = std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
-            while WAIT.load(Ordering::SeqCst) == run_id {
-                if at_min - now_abs_min() <= 0 {
-                    tx.send(AppEvent::Prayer(News::Tick));
-                    return;
+        self.arm(Some(at_min), move |counter, run_id| {
+            std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
+                while counter.load(Ordering::SeqCst) == run_id {
+                    if at_min - now_abs_min() <= 0 {
+                        tx.send(AppEvent::Prayer(News::Tick));
+                        return;
+                    }
+                    let t = unsafe { GetLocalTime() };
+                    let to_min = Duration::from_millis(crate::taskbar::clock::ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
+                    std::thread::sleep(to_min.min(LOOK));
                 }
-                let t = unsafe { GetLocalTime() };
-                let to_min = Duration::from_millis(crate::taskbar::clock::ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
-                std::thread::sleep(to_min.min(LOOK));
-            }
+            })?;
+            Ok(())
         });
     }
 
     pub fn schedule_retry(&mut self, after: Duration, tx: &EventSender) {
-        self.running = true;
-        self.target = None;
-        let run_id = WAIT.fetch_add(1, Ordering::SeqCst) + 1;
         let tx = tx.clone();
-        let _ = std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
-            let mut left = after;
-            while WAIT.load(Ordering::SeqCst) == run_id {
-                if left.is_zero() {
-                    tx.send(AppEvent::Prayer(News::Tick));
-                    return;
+        self.arm(None, move |counter, run_id| {
+            std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
+                let mut left = after;
+                while counter.load(Ordering::SeqCst) == run_id {
+                    if left.is_zero() {
+                        tx.send(AppEvent::Prayer(News::Tick));
+                        return;
+                    }
+                    let step = left.min(LOOK);
+                    std::thread::sleep(step);
+                    left = left.saturating_sub(step);
                 }
-                let step = left.min(LOOK);
-                std::thread::sleep(step);
-                left = left.saturating_sub(step);
-            }
+            })?;
+            Ok(())
         });
     }
 
     pub fn stop(&mut self) {
         if self.running {
-            WAIT.fetch_add(1, Ordering::SeqCst);
+            self.counter.fetch_add(1, Ordering::SeqCst);
             self.running = false;
             self.target = None;
         }
@@ -326,5 +341,30 @@ mod tests {
 
         // After Isya without tomorrow cached -> tomorrow 00:01
         assert_eq!(next_alert_at(today, &s, None, 20 * 60, 10, &t), tomorrow.number() * DAY_MIN + 1);
+    }
+
+    #[test]
+    fn two_waiters_have_independent_generation_counters() {
+        let mut a = Waiter::default();
+        let mut b = Waiter::default();
+        let mut a_id = 0;
+        let mut a_counter = None;
+        a.arm(Some(100), |c, id| {
+            a_id = id;
+            a_counter = Some(c);
+            Ok(())
+        });
+        b.arm(Some(200), |_, _| Ok(()));
+        // Scheduling b must not invalidate a's generation counter.
+        assert_eq!(a_counter.as_ref().unwrap().load(Ordering::SeqCst), a_id);
+        assert!(a.running && b.running);
+    }
+
+    #[test]
+    fn failed_thread_spawn_does_not_mark_waiter_running() {
+        let mut w = Waiter::default();
+        w.arm(Some(123), |_, _| Err(std::io::Error::other("spawn refused")));
+        assert!(!w.running);
+        assert_eq!(w.target, None);
     }
 }

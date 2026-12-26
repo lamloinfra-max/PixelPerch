@@ -2,12 +2,12 @@
 //! local daily session stats.
 
 use std::f32::consts::TAU;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Foundation::Numerics::Vector2;
 
 use super::history::History;
-use super::state::{Durations, PRESET_CLASSIC, PRESET_DEEP, Phase, Pomodoro, wait};
+use super::state::{Durations, PRESET_CLASSIC, PRESET_DEEP, Phase, Pomodoro, Sleeper};
 use crate::calendar::dates::Day;
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
@@ -54,6 +54,7 @@ pub enum PomodoroAction {
 
 pub struct PomodoroPanel {
     pomo: Pomodoro,
+    sleeper: Sleeper,
     sound: bool,
     history: History,
     history_path: Option<PathBuf>,
@@ -63,6 +64,7 @@ pub struct PomodoroPanel {
     editing_focus: bool,
     picking_todo: bool,
     open_todos: Vec<Todo>,
+    todo_error: Option<String>,
     popups: Vec<PopupKind>,
     tx: EventSender,
 }
@@ -97,6 +99,7 @@ impl PomodoroPanel {
         let history = History::load(&path);
         Self {
             pomo: Pomodoro::default(),
+            sleeper: Sleeper::default(),
             sound: true,
             history,
             history_path: Some(path),
@@ -106,6 +109,7 @@ impl PomodoroPanel {
             editing_focus: false,
             picking_todo: false,
             open_todos: Vec::new(),
+            todo_error: None,
             popups: Vec::new(),
             tx,
         }
@@ -131,7 +135,10 @@ impl PomodoroPanel {
     }
 
     fn reload_todos(&mut self) {
-        let all = ordered(&kept::load::<Vec<Todo>>(&todos_path()));
+        let Ok(loaded) = kept::try_load::<Vec<Todo>>(&todos_path()) else {
+            return;
+        };
+        let all = ordered(&loaded.unwrap_or_default());
         self.open_todos = all.into_iter().filter(|t| !t.done).collect();
         if let Some(id) = self.linked_todo_added_ms
             && !self.open_todos.iter().any(|t| t.added_ms == id)
@@ -140,20 +147,62 @@ impl PomodoroPanel {
         }
     }
 
-    fn complete_linked_todo(&mut self, ctx: &Ctx) {
-        let Some(id) = self.linked_todo_added_ms else { return };
-        let path = todos_path();
-        let mut all = kept::load::<Vec<Todo>>(&path);
+    fn complete_linked_todo_at(&mut self, path: &Path) -> bool {
+        let Some(id) = self.linked_todo_added_ms else { return false };
+        let mut all = match kept::try_load::<Vec<Todo>>(path) {
+            Ok(loaded) => loaded.unwrap_or_default(),
+            Err(e) => {
+                log::debug(&format!("pomodoro todo load failed: {e}"));
+                self.todo_error = Some(trf("Not saved. PixelPerch can't write to its folder: {}", &[&data_dir().display()]));
+                return false;
+            }
+        };
         if let Some(item) = all.iter_mut().find(|t| t.added_ms == id) {
             item.done = true;
-            if let Err(e) = kept::save(&path, &ordered(&all)) {
+            if let Err(e) = kept::save(path, &ordered(&all)) {
                 log::debug(&format!("pomodoro todo save failed: {e}"));
+                self.todo_error = Some(trf("Not saved. PixelPerch can't write to its folder: {}", &[&data_dir().display()]));
+                return false;
             }
         }
+        self.todo_error = None;
         self.linked_todo_added_ms = None;
         self.focus_text.clear();
-        self.reload_todos();
-        ctx.tx.send(AppEvent::TodosChanged);
+        true
+    }
+
+    fn complete_linked_todo(&mut self, ctx: &Ctx) {
+        let path = todos_path();
+        if self.complete_linked_todo_at(&path) {
+            self.reload_todos();
+            ctx.tx.send(AppEvent::TodosChanged);
+        }
+    }
+
+    fn record_completed_focus(&mut self, day: Day, minutes: u32) {
+        // Reload from disk first so a Reset in Settings isn't overwritten by stale in-memory history.
+        if let Some(path) = &self.history_path {
+            match History::try_load(path) {
+                Ok(Some(latest)) => self.history = latest,
+                Ok(None) => self.history = History::default(),
+                Err(e) => log::debug(&format!("pomodoro history reload failed: {e}")),
+            }
+        }
+        self.history.record_focus(day, minutes);
+        if let Some(path) = &self.history_path
+            && let Err(e) = self.history.save(path)
+        {
+            log::debug(&format!("pomodoro history save failed: {e}"));
+        }
+    }
+
+    fn confirm_focus_edit(&mut self) {
+        let next = self.field.text.trim().to_string();
+        if next != self.focus_text {
+            self.focus_text = next;
+            self.linked_todo_added_ms = None;
+        }
+        self.stop_editing();
     }
 
     fn stop_editing(&mut self) {
@@ -273,7 +322,7 @@ impl PomodoroPanel {
             hits.push(HitRegion { rect: box_r, action: Action::Pomodoro(PomodoroAction::EditFocus), drag: false });
         }
 
-        // Todo picker list
+        // Todo picker list (or inline save error)
         if self.picking_todo {
             let mut y = fy + 38.0;
             if self.open_todos.is_empty() {
@@ -291,6 +340,8 @@ impl PomodoroPanel {
                     y += 25.0;
                 }
             }
+        } else if let Some(err) = &self.todo_error {
+            p.text(err, RectF { x: ri.x, y: fy + 38.0, w: ri.w, h: 32.0 }, &style(11.0, 500, Rgba(0xFF, 0x8A, 0x8A, 0xFF)));
         }
     }
 }
@@ -340,11 +391,7 @@ impl Panel for PomodoroPanel {
             return false;
         }
         match c {
-            '\r' => {
-                self.focus_text = self.field.text.trim().to_string();
-                self.linked_todo_added_ms = None;
-                self.stop_editing();
-            }
+            '\r' => self.confirm_focus_edit(),
             '\x1b' => self.stop_editing(),
             c => self.field.type_char(c),
         }
@@ -356,24 +403,31 @@ impl Panel for PomodoroPanel {
         match pa {
             PomodoroAction::StartOrPause => {
                 self.pomo = self.pomo.start_or_pause(now_ms());
-                if self.pomo.is_running() {
-                    wait(self.pomo, ctx.tx.clone());
-                }
+                self.sleeper.sync(self.pomo, ctx.tx.clone());
             }
-            PomodoroAction::Reset => self.pomo = self.pomo.reset(),
-            PomodoroAction::Skip => self.pomo = self.pomo.skip(),
+            PomodoroAction::Reset => {
+                self.pomo = self.pomo.reset();
+                self.sleeper.cancel();
+            }
+            PomodoroAction::Skip => {
+                self.pomo = self.pomo.skip();
+                self.sleeper.cancel();
+            }
             PomodoroAction::Preset(idx) => {
                 let preset = if *idx == 1 { PRESET_DEEP } else { PRESET_CLASSIC };
                 self.pomo = self.pomo.apply_preset(preset);
+                self.sleeper.cancel();
             }
             PomodoroAction::EditFocus => {
                 self.editing_focus = true;
                 self.picking_todo = false;
+                self.todo_error = None;
                 self.field.text = self.focus_text.clone();
                 self.field.focus(ctx.hwnd);
             }
             PomodoroAction::ToggleTodoPicker => {
                 self.picking_todo = !self.picking_todo;
+                self.todo_error = None;
                 if self.picking_todo {
                     self.stop_editing();
                     self.reload_todos();
@@ -384,12 +438,14 @@ impl Panel for PomodoroPanel {
                     self.focus_text = todo.text.clone();
                     self.linked_todo_added_ms = Some(todo.added_ms);
                     self.picking_todo = false;
+                    self.todo_error = None;
                 }
             }
             PomodoroAction::CompleteTodo => self.complete_linked_todo(ctx),
             PomodoroAction::ClearFocus => {
                 self.focus_text.clear();
                 self.linked_todo_added_ms = None;
+                self.todo_error = None;
             }
         }
         true
@@ -411,10 +467,7 @@ impl Panel for PomodoroPanel {
                 };
                 self.pomo = next;
                 if done.finished_phase == Phase::Focus {
-                    self.history.record_focus(Day::today(), done.finished_minutes);
-                    if let Some(path) = &self.history_path {
-                        self.history.save(path);
-                    }
+                    self.record_completed_focus(Day::today(), done.finished_minutes);
                 }
                 if self.sound {
                     super::chime::play(done.finished_phase == Phase::Focus);
@@ -426,9 +479,7 @@ impl Panel for PomodoroPanel {
                 let detail = trf("Next: {} ({} min)", &[&tr(done.next_phase.label()), &done.next_minutes]);
                 let waiting = !self.pomo.is_running();
                 self.popups.push(PopupKind::Pomodoro { title, detail, waiting });
-                if !waiting {
-                    wait(self.pomo, ctx.tx.clone());
-                }
+                self.sleeper.sync(self.pomo, ctx.tx.clone());
                 true
             }
             _ => false,
@@ -452,6 +503,70 @@ impl Panel for PomodoroPanel {
 mod tests {
     use super::*;
     use windows::Win32::Foundation::HWND;
+
+    #[test]
+    fn reset_history_is_not_overwritten_when_running_focus_finishes() {
+        let file = kept::test_file("pomo-reset-race");
+        let day1 = Day { year: 2026, month: 12, day: 1 };
+        let day2 = Day { year: 2026, month: 12, day: 2 };
+        let mut initial = History::default();
+        initial.record_focus(day1, 25);
+        initial.save(&file).unwrap();
+
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let mut panel = PomodoroPanel::new(tx);
+        panel.history_path = Some(file.clone());
+        panel.history = History::load(&file);
+        assert_eq!(panel.history.today_stats(day1), (1, 25));
+
+        // Simulate Settings resetting history on disk while the timer is running.
+        History::default().save(&file).unwrap();
+
+        // Focus completes without reopening the panel: old entry must stay gone.
+        panel.record_completed_focus(day2, 25);
+        let on_disk = History::load(&file);
+        assert_eq!(on_disk.today_stats(day1), (0, 0));
+        assert_eq!(on_disk.today_stats(day2), (1, 25));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn confirming_unchanged_focus_box_keeps_linked_todo() {
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let mut panel = PomodoroPanel::new(tx);
+        panel.focus_text = "Ship release".into();
+        panel.linked_todo_added_ms = Some(42);
+        panel.editing_focus = true;
+        panel.field.text = "Ship release".into();
+
+        panel.confirm_focus_edit();
+        assert_eq!(panel.linked_todo_added_ms, Some(42));
+        assert_eq!(panel.focus_text, "Ship release");
+
+        // Changing the text unlinks the Todo.
+        panel.editing_focus = true;
+        panel.field.text = "Different task".into();
+        panel.confirm_focus_edit();
+        assert_eq!(panel.linked_todo_added_ms, None);
+        assert_eq!(panel.focus_text, "Different task");
+    }
+
+    #[test]
+    fn failed_todo_save_retains_linked_todo_and_focus_text() {
+        let dir = std::env::temp_dir().join(format!("pixelperch-pomo-todo-dir-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let mut panel = PomodoroPanel::new(tx);
+        panel.focus_text = "Keep me".into();
+        panel.linked_todo_added_ms = Some(99);
+
+        // Passing a directory as the todo file makes load/save fail.
+        assert!(!panel.complete_linked_todo_at(&dir));
+        assert_eq!(panel.linked_todo_added_ms, Some(99));
+        assert_eq!(panel.focus_text, "Keep me");
+        assert!(panel.todo_error.is_some());
+        let _ = std::fs::remove_dir(&dir);
+    }
 
     #[test]
     #[ignore]

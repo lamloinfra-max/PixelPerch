@@ -689,8 +689,10 @@ impl Win {
                     if !self.view.pomo_confirm_reset {
                         self.view.pomo_confirm_reset = true;
                     } else {
-                        self.view.pomo_history = crate::pomodoro::history::History::default();
-                        self.view.pomo_history.save(&config::data_dir().join("pomodoro.json"));
+                        match reset_pomo_history(&mut self.view.pomo_history, &config::data_dir().join("pomodoro.json")) {
+                            Ok(()) => self.view.unsaved = None,
+                            Err(msg) => self.view.unsaved = Some(msg),
+                        }
                         self.view.pomo_confirm_reset = false;
                     }
                 }
@@ -1161,6 +1163,22 @@ fn draw_brand(p: &mut Painter) {
     p.text(tr("Settings"), RectF { x: 56.0, y: 41.0, w: 160.0, h: 16.0 }, &sub);
 }
 
+/// Clears Pomodoro history on disk first, leaving the in-memory copy intact if
+/// the file cannot be written.
+fn reset_pomo_history(history: &mut crate::pomodoro::history::History, path: &std::path::Path) -> std::result::Result<(), String> {
+    let empty = crate::pomodoro::history::History::default();
+    match empty.save(path) {
+        Ok(()) => {
+            *history = empty;
+            Ok(())
+        }
+        Err(e) => {
+            log::debug(&format!("pomodoro history save failed: {e}"));
+            Err(why_unsaved(&SaveError::Disk(e.to_string())))
+        }
+    }
+}
+
 /// The page's title, large as Windows' Settings has it, with its one line under it.
 /// What the window says when a change couldn't be saved.
 fn why_unsaved(e: &SaveError) -> String {
@@ -1621,5 +1639,19 @@ mod tests {
         assert_eq!(under(&hits, Some((10.0, 20.0))), Some(a));
         assert_eq!(under(&hits, Some((10.0, 50.0))), None);
         assert_eq!(under(&hits, None), None);
+    }
+
+    #[test]
+    fn reset_pomo_history_keeps_displayed_history_when_save_fails() {
+        let dir = std::env::temp_dir().join(format!("pixelperch-settings-pomo-dir-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut h = crate::pomodoro::history::History::default();
+        let day = crate::calendar::dates::Day { year: 2026, month: 12, day: 26 };
+        h.record_focus(day, 25);
+
+        let err = reset_pomo_history(&mut h, &dir);
+        assert!(err.is_err());
+        assert_eq!(h.today_stats(day), (1, 25));
+        let _ = std::fs::remove_dir(&dir);
     }
 }

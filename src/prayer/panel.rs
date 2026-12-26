@@ -20,7 +20,7 @@ use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
-use crate::settings::edit::{save_key, toml_string};
+use crate::settings::edit::{SaveError, save_key, toml_string};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
@@ -64,6 +64,7 @@ pub struct PrayerPanel {
     fetching_month: Option<(String, i32, u8)>,
     retry_after: Option<Instant>,
     trouble: Option<Trouble>,
+    save_error: Option<String>,
     tracker: ReminderTracker,
     waiter: Waiter,
     popups: Vec<PopupKind>,
@@ -123,6 +124,7 @@ impl PrayerPanel {
             fetching_month: None,
             retry_after: None,
             trouble: None,
+            save_error: None,
             tracker: ReminderTracker::default(),
             waiter: Waiter::default(),
             popups: Vec::new(),
@@ -207,11 +209,17 @@ impl PrayerPanel {
         }
     }
 
-    fn save_place(&mut self, place: String) {
+    fn apply_saved_place(&mut self, place: String, saved: Result<(), SaveError>) {
         let trimmed = place.trim().to_string();
-        if let Err(e) = save_key("widgets", "place", &toml_string(&trimmed)) {
+        if let Err(e) = saved {
             crate::log::debug(&e.to_string());
+            self.save_error = Some(match e {
+                SaveError::Disk(_) => trf("Not saved. PixelPerch can't write to its folder: {}", &[&data_dir().display()]),
+                SaveError::Refused(_) => tr("Not saved. There is a mistake in config.toml.").into(),
+            });
+            return;
         }
+        self.save_error = None;
         self.place = trimmed.clone();
         self.display_name = short_place_name(&trimmed);
         self.editing = false;
@@ -223,6 +231,46 @@ impl PrayerPanel {
         self.trouble = None;
         self.ensure_month_with_backoff(self.selected_day.year, self.selected_day.month, true);
         self.sync_waiter();
+    }
+
+    fn save_place(&mut self, place: String) {
+        let trimmed = place.trim().to_string();
+        let saved = save_key("widgets", "place", &toml_string(&trimmed)).map(|_| ());
+        self.apply_saved_place(trimmed, saved);
+    }
+
+    fn handle_month_response(&mut self, place: &str, year: i32, month: u8, answer: &Result<api::MonthSchedule, Trouble>) -> bool {
+        let req = (place_key(place), year, month);
+        let is_current = self.fetching_month.as_ref() == Some(&req);
+        if is_current {
+            self.fetching_month = None;
+        }
+        match answer {
+            Ok(sched) => {
+                if req.0 == self.key() {
+                    self.display_name = sched.city_name.clone();
+                }
+                self.cache.put(sched.clone());
+                if let Some(path) = &self.cache_path {
+                    self.cache.save(path);
+                }
+                if is_current || (req.0 == self.key() && req.1 == self.selected_day.year && req.2 == self.selected_day.month) {
+                    self.retry_after = None;
+                    self.trouble = None;
+                }
+                self.sync_waiter();
+                true
+            }
+            Err(t) => {
+                if !is_current {
+                    return false;
+                }
+                self.trouble = Some(*t);
+                self.retry_after = Some(Instant::now() + RETRY_BACKOFF);
+                self.sync_waiter();
+                true
+            }
+        }
     }
 
     fn stop_editing(&mut self) {
@@ -244,6 +292,10 @@ impl PrayerPanel {
         hits.push(HitRegion { rect: box_r, action: Action::Prayer(PrayerAction::EditCity), drag: false });
 
         let mut y = box_r.y + box_r.h + 10.0;
+        if let Some(err) = &self.save_error {
+            p.text(err, RectF { x: inner.x, y, w: inner.w, h: 32.0 }, &style(11.5, 500, Rgba(0xFF, 0x8A, 0x8A, 0xFF)));
+            y += 34.0;
+        }
         if let Some(q) = &self.searching {
             p.text(&trf("Searching \"{}\"...", &[q]), RectF { x: inner.x, y, w: inner.w, h: 20.0 }, &style(12.0, 400, theme.subtext));
             return;
@@ -364,6 +416,7 @@ impl Panel for PrayerPanel {
         self.stop_editing();
         self.choices.clear();
         self.searching = None;
+        self.save_error = None;
     }
 
     fn tick_ms(&self) -> Option<u32> {
@@ -387,6 +440,7 @@ impl Panel for PrayerPanel {
                     self.searching = Some(q.clone());
                     self.choices.clear();
                     self.trouble = None;
+                    self.save_error = None;
                     weather::find(q, ctx.tx.clone());
                 }
             }
@@ -401,6 +455,7 @@ impl Panel for PrayerPanel {
         match pa {
             PrayerAction::EditCity => {
                 self.editing = true;
+                self.save_error = None;
                 self.field.text.clear();
                 self.field.focus(ctx.hwnd);
             }
@@ -449,32 +504,7 @@ impl Panel for PrayerPanel {
                 }
                 true
             }
-            AppEvent::Prayer(News::Month { place, year, month, answer }) => {
-                let req = (place_key(place), *year, *month);
-                if self.fetching_month.as_ref() == Some(&req) {
-                    self.fetching_month = None;
-                }
-                match answer {
-                    Ok(sched) => {
-                        if req.0 == self.key() {
-                            self.display_name = sched.city_name.clone();
-                        }
-                        self.cache.put(sched.clone());
-                        if let Some(path) = &self.cache_path {
-                            self.cache.save(path);
-                        }
-                        self.retry_after = None;
-                        self.trouble = None;
-                        self.sync_waiter();
-                    }
-                    Err(t) => {
-                        self.trouble = Some(*t);
-                        self.retry_after = Some(Instant::now() + RETRY_BACKOFF);
-                        self.sync_waiter();
-                    }
-                }
-                true
-            }
+            AppEvent::Prayer(News::Month { place, year, month, answer }) => self.handle_month_response(place, *year, *month, answer),
             AppEvent::Prayer(News::Tick) => {
                 if !self.reminders_on || self.place.is_empty() {
                     self.waiter.stop();
@@ -533,6 +563,41 @@ mod tests {
         assert_eq!(effective_place("", "KOTA BANDUNG"), "BANDUNG");
         assert_eq!(effective_place(" ", "KAB. KEDIRI"), "KEDIRI");
         assert_eq!(effective_place("", ""), "");
+    }
+
+    #[test]
+    fn stale_month_error_does_not_set_trouble_or_backoff() {
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let mut p = PrayerPanel::new(tx, &Config::default());
+        p.place = "Jakarta, Indonesia".into();
+        p.fetching_month = Some((place_key(&p.place), 2026, 12));
+
+        // Stale error from month 11 must be ignored.
+        assert!(!p.handle_month_response("Jakarta, Indonesia", 2026, 11, &Err(Trouble::Offline)));
+        assert_eq!(p.trouble, None);
+        assert!(p.retry_after.is_none());
+        assert_eq!(p.fetching_month, Some((place_key(&p.place), 2026, 12)));
+
+        // Current request error sets trouble and backoff.
+        assert!(p.handle_month_response("Jakarta, Indonesia", 2026, 12, &Err(Trouble::Offline)));
+        assert_eq!(p.trouble, Some(Trouble::Offline));
+        assert!(p.retry_after.is_some());
+        assert_eq!(p.fetching_month, None);
+    }
+
+    #[test]
+    fn failed_place_save_keeps_existing_place_and_records_error() {
+        let (tx, _rx) = EventSender::new(HWND::default());
+        let mut p = PrayerPanel::new(tx, &Config::default());
+        p.place = "Jakarta, Indonesia".into();
+        p.display_name = "Jakarta".into();
+        p.editing = true;
+
+        p.apply_saved_place("Bandung, Indonesia".into(), Err(SaveError::Disk("read-only".into())));
+        assert_eq!(p.place, "Jakarta, Indonesia");
+        assert_eq!(p.display_name, "Jakarta");
+        assert!(p.editing);
+        assert!(p.save_error.is_some());
     }
 
     #[test]

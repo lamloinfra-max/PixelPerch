@@ -1,12 +1,13 @@
 //! Local 30-day Pomodoro focus history (`data\pomodoro.json`) and pure
 //! analytics calculations.
 
+use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::calendar::dates::Day;
-use crate::{kept, log};
+use crate::kept;
 
 const MAX_DAYS: usize = 30;
 
@@ -84,10 +85,12 @@ impl History {
         kept::load::<History>(path)
     }
 
-    pub fn save(&self, path: &Path) {
-        if let Err(e) = kept::save(path, self) {
-            log::debug(&format!("pomodoro history save failed: {e}"));
-        }
+    pub fn try_load(path: &Path) -> io::Result<Option<Self>> {
+        kept::try_load::<History>(path)
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        kept::save(path, self)
     }
 
     pub fn record_focus(&mut self, day: Day, minutes: u32) {

@@ -1,5 +1,6 @@
 //! Pure Pomodoro state machine and lightweight background sleeper.
 
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::events::{AppEvent, EventSender};
@@ -196,18 +197,57 @@ impl Pomodoro {
     }
 }
 
-pub fn wait(p: Pomodoro, tx: EventSender) {
-    let RunState::Running { end } = p.state else { return };
-    net::spawn("pomodoro", move || {
-        loop {
-            let left = end.saturating_sub(now_ms());
-            if left == 0 {
-                break;
+/// Cancellable background sleeper for a running Pomodoro timer.
+/// Starting a new wait, pausing, or dropping wakes and ends any prior sleeper.
+#[derive(Default)]
+pub struct Sleeper {
+    gate: Arc<(Mutex<u64>, Condvar)>,
+}
+
+impl Sleeper {
+    pub fn cancel(&self) {
+        let (lock, cvar) = &*self.gate;
+        let mut generation = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *generation = generation.wrapping_add(1);
+        cvar.notify_all();
+    }
+
+    pub fn sync(&self, p: Pomodoro, tx: EventSender) {
+        let (lock, cvar) = &*self.gate;
+        let my_gen = {
+            let mut generation = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *generation = generation.wrapping_add(1);
+            cvar.notify_all();
+            *generation
+        };
+        let RunState::Running { end } = p.state else { return };
+        let gate = Arc::clone(&self.gate);
+        net::spawn("pomodoro", move || {
+            let (lock, cvar) = &*gate;
+            loop {
+                let left = end.saturating_sub(now_ms());
+                let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if *guard != my_gen {
+                    return;
+                }
+                if left == 0 {
+                    drop(guard);
+                    tx.send(AppEvent::PomodoroEnded(p.run));
+                    return;
+                }
+                let (guard, _) = cvar.wait_timeout(guard, Duration::from_millis(left.min(LOOK_MS))).unwrap_or_else(|e| e.into_inner());
+                if *guard != my_gen {
+                    return;
+                }
             }
-            std::thread::sleep(Duration::from_millis(left.min(LOOK_MS)));
-        }
-        tx.send(AppEvent::PomodoroEnded(p.run));
-    });
+        });
+    }
+}
+
+impl Drop for Sleeper {
+    fn drop(&mut self) {
+        self.cancel();
+    }
 }
 
 #[cfg(test)]
@@ -267,5 +307,19 @@ mod tests {
         let p2 = p.apply_preset(PRESET_DEEP);
         assert_eq!(p2.durations.focus, 50);
         assert_eq!(p2.durations.short_break, 10);
+    }
+
+    #[test]
+    fn sleeper_cancel_stops_previous_waiter_without_sending_event() {
+        use windows::Win32::Foundation::HWND;
+        let (tx, rx) = EventSender::new(HWND::default());
+        let sleeper = Sleeper::default();
+        let running = Pomodoro::new(Durations::default(), false).start_or_pause(now_ms());
+        sleeper.sync(running, tx.clone());
+        let paused = running.start_or_pause(now_ms());
+        sleeper.sync(paused, tx);
+        // Generation bumped twice (once for start, once for pause); no stale end event fires.
+        assert_eq!(*sleeper.gate.0.lock().unwrap(), 2);
+        assert!(rx.try_recv().is_err());
     }
 }

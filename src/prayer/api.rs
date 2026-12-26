@@ -92,7 +92,7 @@ pub fn parse_aladhan_month_value(v: &Value, place_key: &str, display_name: &str,
         return Err(Trouble::NotFound);
     }
     let arr = v.get("data").and_then(Value::as_array).ok_or(Trouble::NotFound)?;
-    let days: Vec<DaySchedule> = arr.iter().filter_map(parse_day_entry).collect();
+    let days: Vec<DaySchedule> = arr.iter().map(parse_day_entry).collect::<Option<Vec<_>>>().ok_or(Trouble::NotFound)?;
     if days.is_empty() {
         return Err(Trouble::NotFound);
     }
@@ -189,5 +189,21 @@ mod tests {
 
         assert_eq!(parse_aladhan_month(r#"{"code":400}"#, "x", "X", 2026, 12), Err(Trouble::NotFound));
         assert_eq!(parse_aladhan_month("not json", "x", "X", 2026, 12), Err(Trouble::NotFound));
+
+        // One malformed day entry rejects the whole month instead of returning a gap.
+        let partial = r#"{
+            "code": 200,
+            "data": [
+                {
+                    "timings": { "Imsak": "04:05", "Fajr": "04:15", "Sunrise": "05:34", "Dhuhr": "11:55", "Asr": "15:20", "Maghrib": "18:08", "Isha": "19:23" },
+                    "date": { "gregorian": { "date": "26-12-2026" } }
+                },
+                {
+                    "timings": { "Imsak": "04:05", "Fajr": "04:15", "Sunrise": "05:34", "Dhuhr": "11:55", "Asr": "15:20", "Maghrib": "18:08" },
+                    "date": { "gregorian": { "date": "27-12-2026" } }
+                }
+            ]
+        }"#;
+        assert_eq!(parse_aladhan_month(partial, "x", "X", 2026, 12), Err(Trouble::NotFound));
     }
 }

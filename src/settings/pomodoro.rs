@@ -35,6 +35,25 @@ fn heat_color(accent: Rgba, level: u8) -> Rgba {
     }
 }
 
+fn header_rects(x: f32, y: f32, w: f32, reset_pref_w: f32) -> (RectF, RectF, RectF) {
+    const GAP: f32 = 6.0;
+    const H: f32 = 28.0;
+    const PREF_SEG: f32 = 84.0;
+    let avail = (w - 2.0 * GAP).max(0.0);
+    let want_total = 2.0 * PREF_SEG + reset_pref_w;
+    let (seg_w, reset_w) = if want_total <= avail {
+        (PREF_SEG, reset_pref_w)
+    } else {
+        let s = avail / want_total.max(1.0);
+        let sw = (PREF_SEG * s).floor();
+        (sw, (avail - 2.0 * sw).max(0.0))
+    };
+    let b7 = RectF { x, y, w: seg_w, h: H };
+    let b30 = RectF { x: x + seg_w + GAP, y, w: seg_w, h: H };
+    let b_reset = RectF { x: x + w - reset_w, y, w: reset_w, h: H };
+    (b7, b30, b_reset)
+}
+
 pub fn draw(
     p: &mut Painter,
     ptr: &Pointer,
@@ -53,16 +72,13 @@ pub fn draw(
 
     // Row 1: 7 Days / 30 Days segmented toggle + Reset history button (below "Focus analytics" label)
     let y1 = r.y + 46.0;
-    let seg_w = 84.0;
-    let b7 = RectF { x, y: y1, w: seg_w, h: 28.0 };
-    let b30 = RectF { x: x + seg_w + 6.0, y: y1, w: seg_w, h: 28.0 };
-    draw_pill(p, ptr, b7, tr("7 Days"), !range_30, accent, Hit::Range30(false), hits);
-    draw_pill(p, ptr, b30, tr("30 Days"), range_30, accent, Hit::Range30(true), hits);
-
     let warn = if is_light() { Rgba(0xC4, 0x2B, 0x1C, 0xFF) } else { Rgba(0xFF, 0x8A, 0x8A, 0xFF) };
     let reset_label = if confirm_reset { tr("Click again to reset") } else { tr("Reset history") };
     let reset_w = (p.text_width(reset_label, &style(12.0, 500, ink())).ceil() + 24.0).clamp(104.0, 190.0);
-    let b_reset = RectF { x: x + w - reset_w, y: y1, w: reset_w, h: 28.0 };
+    let (b7, b30, b_reset) = header_rects(x, y1, w, reset_w);
+    draw_pill(p, ptr, b7, tr("7 Days"), !range_30, accent, Hit::Range30(false), hits);
+    draw_pill(p, ptr, b30, tr("30 Days"), range_30, accent, Hit::Range30(true), hits);
+
     let reset_fill = if confirm_reset { Rgba(warn.0, warn.1, warn.2, 0x38) } else { lit(0x14, ptr.look(b_reset)) };
     p.round_rect(b_reset, R_CONTROL, reset_fill);
     p.text(reset_label, b_reset, &TextStyle { align: Align::Center, ..style(12.0, 500, if confirm_reset { warn } else { ink() }) });
@@ -186,6 +202,23 @@ fn draw_heatmap(p: &mut Painter, r: RectF, a: &Analytics, goal: u32, accent: Rgb
         p.round_rect(cell, R_INNER, heat_color(accent, lvl));
         if i + 1 == n {
             p.round_rect_stroke(cell, R_INNER, 1.0, faint(0x90));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_rects_never_overlap_at_narrow_widths() {
+        for w in [120.0, 180.0, 220.0, 270.0, 278.0, 420.0] {
+            for reset_w in [104.0, 150.0, 190.0] {
+                let (b7, b30, b_reset) = header_rects(16.0, 46.0, w, reset_w);
+                assert!(b7.x + b7.w <= b30.x, "w={w}, reset_w={reset_w}: b7 overlaps b30");
+                assert!(b30.x + b30.w <= b_reset.x, "w={w}, reset_w={reset_w}: b30 overlaps reset ({b30:?} vs {b_reset:?})");
+                assert!(b_reset.x + b_reset.w <= 16.0 + w + 0.01);
+            }
         }
     }
 }
