@@ -39,19 +39,20 @@ fn header_rects(x: f32, y: f32, w: f32, reset_pref_w: f32) -> (RectF, RectF, Rec
     const GAP: f32 = 6.0;
     const H: f32 = 28.0;
     const PREF_SEG: f32 = 84.0;
-    let avail = (w - 2.0 * GAP).max(0.0);
-    let want_total = 2.0 * PREF_SEG + reset_pref_w;
-    let (seg_w, reset_w) = if want_total <= avail {
-        (PREF_SEG, reset_pref_w)
+    if 2.0 * PREF_SEG + 2.0 * GAP + reset_pref_w <= w {
+        let b7 = RectF { x, y, w: PREF_SEG, h: H };
+        let b30 = RectF { x: x + PREF_SEG + GAP, y, w: PREF_SEG, h: H };
+        let b_reset = RectF { x: x + w - reset_pref_w, y, w: reset_pref_w, h: H };
+        (b7, b30, b_reset)
     } else {
-        let s = avail / want_total.max(1.0);
-        let sw = (PREF_SEG * s).floor();
-        (sw, (avail - 2.0 * sw).max(0.0))
-    };
-    let b7 = RectF { x, y, w: seg_w, h: H };
-    let b30 = RectF { x: x + seg_w + GAP, y, w: seg_w, h: H };
-    let b_reset = RectF { x: x + w - reset_w, y, w: reset_w, h: H };
-    (b7, b30, b_reset)
+        // Wrap the Reset button onto its own line so neither it nor the 7/30 pills get cramped.
+        let seg_w = PREF_SEG.min(((w - GAP) / 2.0).max(0.0));
+        let b7 = RectF { x, y, w: seg_w, h: H };
+        let b30 = RectF { x: x + seg_w + GAP, y, w: seg_w, h: H };
+        let reset_w = reset_pref_w.min(w);
+        let b_reset = RectF { x, y: y + H + GAP, w: reset_w, h: H };
+        (b7, b30, b_reset)
+    }
 }
 
 pub fn draw(
@@ -76,6 +77,7 @@ pub fn draw(
     let reset_label = if confirm_reset { tr("Click again to reset") } else { tr("Reset history") };
     let reset_w = (p.text_width(reset_label, &style(12.0, 500, ink())).ceil() + 24.0).clamp(104.0, 190.0);
     let (b7, b30, b_reset) = header_rects(x, y1, w, reset_w);
+    let wrap_dy = b_reset.y - y1;
     draw_pill(p, ptr, b7, tr("7 Days"), !range_30, accent, Hit::Range30(false), hits);
     draw_pill(p, ptr, b30, tr("30 Days"), range_30, accent, Hit::Range30(true), hits);
 
@@ -85,7 +87,7 @@ pub fn draw(
     hits.push((b_reset, Hit::Reset));
 
     // Row 2: Daily goal progress bar
-    let y2 = r.y + 84.0;
+    let y2 = r.y + 84.0 + wrap_dy;
     p.text(tr("Daily goal"), RectF { x, y: y2, w: w * 0.5, h: 18.0 }, &style(12.5, 500, ink()));
     let goal_text = trf("{} / {} sessions", &[&a.today_sessions, &goal]);
     p.text(&goal_text, RectF { x: x + w * 0.5, y: y2, w: w * 0.5, h: 18.0 }, &TextStyle { align: Align::Right, ..style(12.0, 500, faint(0xAA)) });
@@ -98,7 +100,7 @@ pub fn draw(
     }
 
     // Row 3: 4 KPI tiles
-    let y3 = r.y + 130.0;
+    let y3 = r.y + 130.0 + wrap_dy;
     let gap = 8.0;
     let tile_w = (w - 3.0 * gap) / 4.0;
     let kpis = [
@@ -115,7 +117,7 @@ pub fn draw(
     }
 
     // Row 4: 7-day bar chart OR 30-day heatmap
-    let y4 = r.y + 200.0;
+    let y4 = r.y + 200.0 + wrap_dy;
     let chart_r = RectF { x, y: y4, w, h: 144.0 };
     p.round_rect(chart_r, R_CONTROL, faint(0x0A));
     if !range_30 {
@@ -211,12 +213,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn header_rects_never_overlap_at_narrow_widths() {
+    fn header_rects_never_overlap_or_cramp_at_narrow_widths() {
         for w in [120.0, 180.0, 220.0, 270.0, 278.0, 420.0] {
             for reset_w in [104.0, 150.0, 190.0] {
                 let (b7, b30, b_reset) = header_rects(16.0, 46.0, w, reset_w);
                 assert!(b7.x + b7.w <= b30.x, "w={w}, reset_w={reset_w}: b7 overlaps b30");
-                assert!(b30.x + b30.w <= b_reset.x, "w={w}, reset_w={reset_w}: b30 overlaps reset ({b30:?} vs {b_reset:?})");
+                let same_row = (b_reset.y - b30.y).abs() < 0.01;
+                if same_row {
+                    assert!(b30.x + b30.w <= b_reset.x, "w={w}, reset_w={reset_w}: b30 overlaps reset");
+                } else {
+                    assert!(b_reset.y >= b30.y + b30.h, "w={w}, reset_w={reset_w}: wrapped reset overlaps row 1");
+                }
+                assert!((b_reset.w - reset_w.min(w)).abs() < 0.01, "w={w}, reset_w={reset_w}: reset button cramped to {}", b_reset.w);
                 assert!(b_reset.x + b_reset.w <= 16.0 + w + 0.01);
             }
         }
