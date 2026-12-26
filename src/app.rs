@@ -1249,7 +1249,6 @@ impl App {
 
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
-        let theme = self.cfg.current.active_theme().clone();
         let (cw, ch) = self.current_size_dip(self.size);
         // Draw inside the body: a hanging notch's shoulders take the outer columns.
         let sh = crate::layout::shoulder_dip(&self.cfg.current.island, self.size);
@@ -1263,6 +1262,7 @@ impl App {
         let glow = slim_glow(live.as_ref().map(|l| l.color), self.cfg.current.music.tint);
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
+        let theme = self.island_theme();
         let clock_on = self.cfg.current.music.clock;
         let date = self.cfg.current.island.clock_date;
         let clock_scale = self.cfg.current.island.clock_scale();
@@ -1976,7 +1976,7 @@ impl App {
     fn island_theme(&self) -> crate::config::Theme {
         let theme = self.cfg.current.active_theme().clone();
         let theme = match self.tinted {
-            Some(c) => crate::config::Theme { tint: crate::render::music_tint(theme.tint, c), ..theme },
+            Some(c) => crate::render::music_theme(theme, c),
             None => theme,
         };
         if self.solid_now { solid_of(theme) } else { theme }
@@ -3537,6 +3537,19 @@ mod tests {
         assert!(!needs_redraw(SizeClass::Slim, true, a, a));
         assert!(needs_redraw(SizeClass::Collapsed, true, a, a));
         assert!(!needs_redraw(SizeClass::Expanded, false, a, b));
+    }
+
+    #[test]
+    fn music_theme_harmonizes_focus_bar_and_keeps_break_distinct() {
+        let base = crate::config::Theme::default();
+        let neon_green = Rgba(0x1E, 0xFF, 0x1E, 0xFF);
+        let themed = crate::render::music_theme(base.clone(), neon_green);
+        assert_ne!(themed.accent, base.accent);
+        assert_ne!(themed.tint, base.tint);
+        let focus = crate::panels::focus_color(&themed, false);
+        let rest = crate::panels::focus_color(&themed, true);
+        assert_eq!(focus, themed.accent);
+        assert_ne!(focus, rest, "break bar must stay visually distinct from focus");
     }
 
     #[test]
