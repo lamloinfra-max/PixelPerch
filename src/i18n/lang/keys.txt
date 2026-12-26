@@ -2,6 +2,8 @@
 +{} more
 0 min
 1 event
+30 Days
+7 Days
 7 days
 A note before events
 A thin strip at the end of the dock
@@ -34,9 +36,11 @@ Apps on each screen
 Apps show up here once they play something.
 Apps, Windows settings and your files, by name
 Area
+Ashar
 Assistants
 Auto
 Auto-hide
+Auto-start next session
 Automatic
 Background
 Backup
@@ -49,6 +53,7 @@ Bluetooth devices
 Bluetooth devices disconnecting
 Bluetooth is off
 Bottom
+Break over
 Brightness
 Brightness can't be changed on this screen
 Built-in screen
@@ -63,10 +68,12 @@ Caps Lock
 Cast
 Centred
 Change
+Change city
 Changing…
 Check for updates
 Checking the link…
 Choose files
+Choose your city
 City
 Clear
 Clear all
@@ -75,6 +82,7 @@ Clear sky
 Clear unpinned?
 Clear?
 Click
+Click again to reset
 Click one to show or hide it in the AI tab
 Click to add
 Clicking an item also pastes it where you were typing
@@ -111,6 +119,7 @@ Copy text, links, pictures or files and they show up here
 Copy the ICS link, then press Paste link.
 Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
+Could not load prayer times
 Couldn't be opened
 Couldn't keep a copy of your own wallpaper, so nothing was changed
 Couldn't save the picture
@@ -122,6 +131,7 @@ Ctrl+Shift+Space
 Ctrl+Space
 DISK
 Daily
+Daily goal
 Data & about
 Data folder
 Data usage
@@ -148,6 +158,7 @@ Drop files here
 Drop pictures, videos or documents here
 Duplicate
 Dynamic Island and dock
+Dzuhur
 Empty pill
 End
 End task
@@ -167,6 +178,12 @@ Fit
 Fitted to its apps, or along the whole edge like Windows' taskbar
 Floating
 Floating shape only
+Focus
+Focus analytics
+Focus analytics, timers and breaks
+Focus complete
+Focus duration
+Focus time
 Fog
 Folder
 Folder with 1 item
@@ -223,6 +240,7 @@ Icon zoom
 Icons grow under the pointer
 Icons on a side dock
 Images
+Imsak
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes
 In {} days
 Install
@@ -235,6 +253,7 @@ Into Word it needs Office or LibreOffice
 Into another format
 Island
 Island in the music's colour
+Isya
 It couldn't be put in that folder: {}
 It couldn't be saved
 It couldn't be started: {}
@@ -246,6 +265,7 @@ Items to keep
 Its level; a click opens the volume, the wheel over it turns it
 Its settings and history are gone too.
 Its settings are kept for the next time.
+Keep a compact focus pill visible while running, even when hidden or slim
 Keep on the shelf
 Keep password copies
 Keep pill
@@ -256,10 +276,13 @@ Kept in the Tools tab
 Keyboard language
 Language
 Language and region
+Last 30 days
+Last 7 days
 Last: {}
 Last: {} · {}
 Left
 Length
+Less
 LibreOffice couldn't convert that file
 LibreOffice isn't there any more
 LibreOffice took too long
@@ -268,9 +291,11 @@ Line on Show desktop
 Links
 Live captions
 Loading controls…
+Loading prayer times...
 Local Security Policy
 Location
 Lock screen
+Long break
 Look for updates
 Looking for apps on this PC…
 Looking outside…
@@ -279,6 +304,7 @@ Looking… Windows may ask for your location first
 Lower shows more of what is behind the island and the dock
 Lyrics and colours while something plays
 Lyrics on closed island
+Maghrib
 Magnifier
 Main screen
 Make it…
@@ -292,11 +318,13 @@ Microphone is muted
 Microphone mute
 Microphone on the dock
 Minimal
+Minutes before each prayer; 0 turns it off
 Mirror Windows notifications in the island
 Mobile hotspot
 Mobile hotspot isn't available on this connection
 Mono
 Mono audio
+More
 More Bluetooth settings
 More Wi-Fi settings
 More accessibility settings
@@ -328,6 +356,7 @@ New notifications from your apps show up here
 New wallpaper every day
 Next to the original, which is unchanged
 Next: {}
+Next: {} ({} min)
 Night light
 Night light can't be changed on this Windows build
 No AI apps found on this PC.
@@ -336,8 +365,10 @@ No app is playing sound
 No app matches
 No lyrics for this track
 No matches
+No matching city found
 No more fit
 No networks found
+No open tasks in Todo
 No output device
 No paired devices
 No place by that name
@@ -386,6 +417,7 @@ Office couldn't convert that file
 Office took too long
 On
 On GitHub, every hour; they are installed when you say so
+On the closed island, as a thin countdown line below the lyrics
 On the closed island, between the cover and the bars
 On the island, 10 minutes before each one starts
 On the left, under “Settings for my calendars”, pick a calendar.
@@ -442,11 +474,15 @@ PixelPerch's own dock
 Player doesn't report progress
 Player to follow
 Point at the closed island, or click it
+Pomodoro
+Pomodoro bar while music plays
 Pop up when Windows' banners are off
 Popup time
 Popups
 Power and battery
 Power plans
+Prayer
+Prayer time reminders
 Press Enter to save
 Preview files with Space
 Printers and scanners
@@ -465,16 +501,19 @@ Rain
 Ready to paste; each one is saved in your Screenshots folder too
 Recent
 Recovery
+Remind before prayer
 Reminder
 Remote Desktop
 Remove
 Remove PixelPerch
 Remove PixelPerch from this PC?
 Removing. Windows may ask for your permission…
+Reset history
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.
 Restart
 Restore
 Restore and restart
+Retry
 Right
 Rose
 Same as Windows
@@ -495,8 +534,10 @@ Search
 Search key
 Search on the dock
 Search the web for “{}”
+Searching "{}"...
 Second screen only
 Secured
+Sessions before long break
 Set up
 Setting up
 Settings
@@ -504,8 +545,11 @@ Settings and clipboard history live here
 Settings error
 Settings, notes, tasks and reminders in one file
 Shape
+Short break
+Show Pomodoro on closed island
 Show Windows taskbar
 Show Windows' taskbar
+Show a popup on the island at each prayer time
 Show desktop
 Show hidden icons
 Show it
@@ -529,6 +573,7 @@ Sound
 Sound devices
 Sound on the dock
 Sound output
+Sound when session ends
 Space
 Space between an island dock and the screen edge
 Speakers
@@ -537,6 +582,7 @@ Start at the top and add below, or centred along the side
 Start button
 Start on the dock
 Start settings
+Start the next focus or break automatically
 Start with Windows
 Startup apps
 Startup, updates and where the island shows
@@ -544,11 +590,14 @@ Sticky keys
 Sticky keys aren't available
 Stopped; the rest wasn't converted
 Storage
+Streak
+Subuh
 Sunset
 Support PixelPerch
 Synced lyrics
 System properties
 Tabs
+Target focus sessions per day
 Task Manager
 Task Manager order
 Task Manager rows
@@ -556,6 +605,7 @@ Taskbar
 Taskbar settings
 Tasks
 Temperature
+Terbit
 Text
 Text size
 That PDF can't be read
@@ -613,6 +663,7 @@ This is the newest
 This needs Microsoft Office or LibreOffice
 This replaces your settings, notes, tasks and reminders.
 Thunderstorm
+Time for {}
 Time's up
 Timer
 To drag out again anywhere
@@ -620,10 +671,12 @@ To {}  ·  {}%
 Today
 Today {} to {}
 Today's
+Today: {} · {} min
 Todo
 Tomorrow
 Tools
 Top
+Total sessions
 Touchpad
 Town or city
 Tray icons
@@ -666,6 +719,7 @@ Wallpapers
 Weather
 Website
 Weekday
+What are you focusing on?
 What drops down from the island
 What the closed island shows
 What you copy, kept for later
@@ -737,9 +791,11 @@ now
 permission wasn't given
 there is no app to update
 under 1 min
+{} / {} sessions
 {} PDFs
 {} a day
 {} bytes
+{} d
 {} days ago
 {} documents
 {} done
@@ -748,6 +804,7 @@ under 1 min
 {} free
 {} h
 {} h {} min
+{} in {} min
 {} is out of range
 {} is ready
 {} is taken by another app. Pick other keys in Settings.

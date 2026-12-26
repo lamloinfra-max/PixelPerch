@@ -42,6 +42,26 @@ struct Session {
     active: bool,
 }
 
+/// Handle to one live audio session, so callers can adjust and restore it
+/// without affecting other sessions of the same program.
+pub struct SessionHandle {
+    vol: ISimpleAudioVolume,
+    pub key: String,
+    pub level: f32,
+    pub muted: bool,
+    pub active: bool,
+}
+
+impl SessionHandle {
+    pub fn set_volume(&self, v: f32) -> Result<()> {
+        unsafe { self.vol.SetMasterVolume(v.clamp(0.0, 1.0), std::ptr::null()) }
+    }
+
+    pub fn current(&self) -> Option<(f32, bool)> {
+        unsafe { Some((self.vol.GetMasterVolume().ok()?, self.vol.GetMute().ok()?.as_bool())) }
+    }
+}
+
 /// One row per program, its sessions together (the loudest stands for it),
 /// in name order so rows keep their places between reads.
 fn app_rows(sessions: Vec<Session>) -> Vec<AppVolume> {
@@ -121,6 +141,14 @@ impl Audio {
     /// The apps playing through the default speakers, each with its level.
     pub fn apps(&self) -> Vec<AppVolume> {
         app_rows(self.sessions().into_iter().map(|(s, _)| s).collect())
+    }
+
+    /// Every live app session on the default speakers, kept separate.
+    pub fn session_handles(&self) -> Vec<SessionHandle> {
+        self.sessions()
+            .into_iter()
+            .map(|(s, vol)| SessionHandle { vol, key: s.key, level: s.level, muted: s.muted, active: s.active })
+            .collect()
     }
 
     /// Sets every session of the program `key` to `v` (0..=1).

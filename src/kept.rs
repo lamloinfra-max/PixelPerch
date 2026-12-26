@@ -61,6 +61,18 @@ pub fn load<T: DeserializeOwned + Default>(file: &Path) -> T {
     })
 }
 
+/// Reads and parses `file`, distinguishing a missing file (`Ok(None)`) from
+/// read or JSON parse errors (`Err`) so callers can preserve existing in-memory
+/// state on transient failures.
+pub fn try_load<T: DeserializeOwned>(file: &Path) -> io::Result<Option<T>> {
+    let bytes = match read(file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    serde_json::from_slice(&bytes).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
 pub fn save<T: Serialize>(file: &Path, v: &T) -> io::Result<()> {
     write(file, serde_json::to_vec(v)?)
 }

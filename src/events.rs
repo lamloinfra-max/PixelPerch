@@ -74,12 +74,17 @@ pub enum AppEvent {
     Places { asked: String, names: Vec<String> },
     /// The wait for this run of the timer is over.
     TimerEnded(u64),
+    /// A Pomodoro phase ended.
+    PomodoroEnded(u64),
+    /// Todo items changed from another panel.
+    TodosChanged,
     /// A reminder's time has come.
     ReminderDue,
     /// The followed calendars were fetched again.
     CalendarsChanged,
     /// A calendar event starts soon (local minutes).
     EventSoon { what: String, at: i64 },
+    Prayer(crate::prayer::News),
     Wallpaper(crate::wallpaper::News),
     /// The colours taken from the desktop's picture are others now.
     WallpaperColours,

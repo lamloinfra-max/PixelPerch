@@ -49,14 +49,55 @@ pub fn glass_tint(tint: Rgba, as_is: bool) -> Rgba {
     if as_is { tint } else { Rgba(tint.0, tint.1, tint.2, tint.3.max(GLASS_NO_BLUR_ALPHA)) }
 }
 
-/// How far the island's tint leans towards the music's colour.
-const MUSIC_MIX: f32 = 0.45;
+/// Maximum saturation and brightness for the music-tinted surface so white
+/// text and the accent bar always keep high contrast.
+const SURFACE_MAX_S: f32 = 0.42;
+const SURFACE_VALUE: f32 = 0.18;
+/// Minimum perceived lightness (0..=255) for the music accent on a dark surface.
+const ACCENT_LIGHT: f32 = 150.0;
 
-/// The island's tint while music plays: leaning towards the music's colour,
-/// just as see-through as `base`.
+fn hsv_rgba(h: f32, s: f32, v: f32, a: u8) -> Rgba {
+    let (r, g, b) = image::hsv_to_rgb(h, s, v);
+    let to8 = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgba(to8(r), to8(g), to8(b), a)
+}
+
+fn lightness(c: Rgba) -> f32 {
+    0.299 * f32::from(c.0) + 0.587 * f32::from(c.1) + 0.114 * f32::from(c.2)
+}
+
+/// The island's surface tint while music plays: dark and low-saturation in
+/// the music's hue, keeping `base`'s opacity.
 pub fn music_tint(base: Rgba, music: Rgba) -> Rgba {
-    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * MUSIC_MIX).round() as u8;
-    Rgba(mix(base.0, music.0), mix(base.1, music.1), mix(base.2, music.2), base.3)
+    let (h, s, _) = image::rgb_to_hsv(f32::from(music.0) / 255.0, f32::from(music.1) / 255.0, f32::from(music.2) / 255.0);
+    hsv_rgba(h, s.min(SURFACE_MAX_S), SURFACE_VALUE, base.3)
+}
+
+/// A readable accent derived from the music's dominant cover colour.
+pub fn music_accent(music: Rgba) -> Rgba {
+    let (h, s, v) = image::rgb_to_hsv(f32::from(music.0) / 255.0, f32::from(music.1) / 255.0, f32::from(music.2) / 255.0);
+    if s < 0.05 {
+        return Rgba(0xE4, 0xE4, 0xEA, 0xFF);
+    }
+    let start_s = s.clamp(0.45, 0.85);
+    let val = v.max(0.92);
+    (0..)
+        .map(|i| hsv_rgba(h, (start_s - 0.05 * i as f32).max(0.0), val, 0xFF))
+        .find(|c| lightness(*c) >= ACCENT_LIGHT)
+        .unwrap_or(Rgba(0xFF, 0xFF, 0xFF, 0xFF))
+}
+
+/// Adapts `theme` to the playing music's cover colour: dark, low-saturation
+/// surface (`tint`), bright contrasting `accent`, and light text.
+pub fn music_theme(theme: crate::config::Theme, music: Rgba) -> crate::config::Theme {
+    let dark = crate::config::Theme::default();
+    crate::config::Theme {
+        tint: music_tint(theme.tint, music),
+        accent: music_accent(music),
+        text: dark.text,
+        subtext: dark.subtext,
+        ..theme
+    }
 }
 
 #[cfg(test)]
@@ -79,9 +120,21 @@ mod tests {
         assert!(t.0 > base.0 && t.0 < red.0 && t.1 > base.1 && t.1 < red.1 && t.2 > base.2 && t.2 < red.2, "{t:?}");
         // Red stays the strongest.
         assert!(t.0 > t.1 && t.0 > t.2);
-        // White music (no picture) gives a light grey, never pure white.
+        // White music (no picture) gives a dark grey, never bright white.
         let w = music_tint(base, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
-        assert!(w.0 < 0xA0 && w.0 == w.1 && w.1 == w.2, "{w:?}");
+        assert!(w.0 < 0x40 && w.0 == w.1 && w.1 == w.2, "{w:?}");
+    }
+
+    #[test]
+    fn music_surface_stays_dark_and_accent_stays_bright_for_every_hue() {
+        let base = Rgba(0x1C, 0x1C, 0x1E, 0xB8);
+        for h in (0..360).step_by(15) {
+            let cover = hsv_rgba(h as f32, 1.0, 1.0, 0xFF);
+            let surf = music_tint(base, cover);
+            let acc = music_accent(cover);
+            assert!(lightness(surf) < 55.0, "hue {h} surface too bright: {surf:?}");
+            assert!(lightness(acc) >= ACCENT_LIGHT, "hue {h} accent too dark: {acc:?}");
+        }
     }
 
     #[test]

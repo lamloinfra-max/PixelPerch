@@ -17,7 +17,9 @@ pub enum Action {
     Notif(crate::notifications::panel::NotifAction),
     Ctl(crate::controls::panel::CtlAction),
     Cal(crate::calendar::panel::CalAction),
+    Prayer(crate::prayer::panel::PrayerAction),
     Todo(crate::todo::panel::TodoAction),
+    Pomodoro(crate::pomodoro::panel::PomodoroAction),
     Note(crate::notes::panel::NoteAction),
     Widget(crate::widgets::panel::WidgetAction),
     Wall(crate::wallpaper::panel::WallAction),
@@ -35,6 +37,10 @@ pub enum Action {
     SetVolume(f32),
     /// Mute or unmute the speakers, from the volume bar's icon.
     ToggleMute,
+    /// Start the waiting next Pomodoro phase from its completion popup.
+    PopupContinue,
+    /// Dismiss the Pomodoro completion popup without starting the next phase.
+    PopupDismiss,
 }
 
 /// A clickable rectangle (DIPs, relative to the island content) and what it does.

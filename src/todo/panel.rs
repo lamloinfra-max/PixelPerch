@@ -200,6 +200,21 @@ impl TodoPanel {
         }
         p.pop_clip();
     }
+
+    fn reload_from_file(&mut self) -> bool {
+        let Some(file) = &self.file else { return false };
+        match kept::try_load::<Vec<Todo>>(file) {
+            Ok(loaded) => {
+                let next = ordered(&loaded.unwrap_or_default());
+                if next != self.items {
+                    self.items = next;
+                    return true;
+                }
+            }
+            Err(e) => crate::log::debug(&format!("todo reload failed: {e}")),
+        }
+        false
+    }
 }
 
 impl Panel for TodoPanel {
@@ -237,7 +252,10 @@ impl Panel for TodoPanel {
         true
     }
 
-    fn on_event(&mut self, _e: &AppEvent, _ctx: &mut Ctx) -> bool {
+    fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
+        if matches!(e, AppEvent::TodosChanged) {
+            return self.reload_from_file();
+        }
         false
     }
 
@@ -349,6 +367,25 @@ mod tests {
         let mut t = TodoPanel::new();
         t.items = (0..MOST).map(|i| Todo { text: i.to_string(), due: None, done: false, added_ms: 0 }).collect();
         assert!(!t.add("one too many", NOW));
+    }
+
+    #[test]
+    fn todos_changed_keeps_current_items_when_reload_fails() {
+        let file = kept::test_file("todo-reload-fail");
+        let mut t = TodoPanel::new();
+        t.load(file.clone());
+        assert!(t.add("keep me", NOW));
+        assert_eq!(texts(&t), [("keep me", false)]);
+
+        // Unchanged reload returns false without touching items.
+        assert!(!t.reload_from_file());
+        assert_eq!(texts(&t), [("keep me", false)]);
+
+        // Damaged file must not clear self.items.
+        std::fs::write(&file, "{not valid json").unwrap();
+        assert!(!t.reload_from_file());
+        assert_eq!(texts(&t), [("keep me", false)]);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

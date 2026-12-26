@@ -12,6 +12,7 @@ use std::mem::discriminant;
 use crate::i18n::{tr, trf};
 use crate::config::Rgba;
 use crate::layout::{RectF, SizeClass};
+use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +31,10 @@ pub enum PopupKind {
     Timer { minutes: u32 },
     /// A reminder from the Calendar tab.
     Reminder { what: String, when: String },
+    /// A prayer time alert from the Prayer tab.
+    Prayer { title: String, detail: String },
+    /// A Pomodoro phase completion alert.
+    Pomodoro { title: String, detail: String, waiting: bool },
     /// `aumid`: the app it came from, opened by a click (empty: unknown).
     Notification { app: String, title: String, body: String, aumid: String },
     /// Something the Tools tab has done (or couldn't do).
@@ -39,6 +44,8 @@ pub enum PopupKind {
 const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
 const REMINDER_MS: u64 = 12_000;
+const PRAYER_MS: u64 = 15_000;
+const POMODORO_MS: u64 = 15_000;
 const LONG_MS: u64 = 3000;
 
 impl PopupKind {
@@ -47,7 +54,9 @@ impl PopupKind {
         match self {
             PopupKind::Error(_) => ERROR_MS,
             PopupKind::Timer { .. } => TIMER_MS,
+            PopupKind::Pomodoro { .. } => POMODORO_MS,
             PopupKind::Reminder { .. } => REMINDER_MS,
+            PopupKind::Prayer { .. } => PRAYER_MS,
             PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => LONG_MS,
             _ => configured,
         }
@@ -57,7 +66,7 @@ impl PopupKind {
     pub fn size(&self) -> SizeClass {
         match self {
             PopupKind::Volume { .. } | PopupKind::Brightness(_) | PopupKind::Mic(_) | PopupKind::Caps(_) => SizeClass::Level,
-            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
+            PopupKind::Bluetooth { .. } | PopupKind::BluetoothGone { .. } | PopupKind::Wifi { .. } | PopupKind::Error(_) | PopupKind::Timer { .. } | PopupKind::Reminder { .. } | PopupKind::Prayer { .. } | PopupKind::Pomodoro { .. } | PopupKind::Notification { .. } | PopupKind::Note { .. } => {
                 SizeClass::Popup
             },
         }
@@ -70,7 +79,7 @@ impl PopupKind {
 
     /// Waits until it can be seen, when the island is hidden or open.
     pub fn can_wait(&self) -> bool {
-        matches!(self, PopupKind::Reminder { .. })
+        matches!(self, PopupKind::Reminder { .. } | PopupKind::Prayer { .. } | PopupKind::Pomodoro { .. })
     }
 
     /// `other` takes its place; two reminders both show.
@@ -207,6 +216,8 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         PopupKind::Error(msg) => ('\u{E783}', tr("Settings error").into(), msg.clone(), None),
         PopupKind::Timer { minutes } => ('\u{E916}', tr("Time's up").into(), trf("Your {} minute timer", &[minutes]), None),
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
+        PopupKind::Prayer { title, detail } => ('\u{E708}', title.clone(), detail.clone(), None),
+        PopupKind::Pomodoro { title, detail, .. } => ('\u{F272}', title.clone(), detail.clone(), None),
         PopupKind::Notification { app, title, body, .. } => {
             let (head, line) = notification_lines(app, title, body);
             ('\u{EA8F}', head, line, None)
@@ -238,7 +249,7 @@ fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
 }
 
 /// Draws a popup filling `r` (the island at the popup's size).
-pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
+pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, hits: &mut Vec<HitRegion>) {
     let c = popup_content(k);
     if k.size() == SizeClass::Level {
         return draw_small(p, r, &c);
@@ -259,12 +270,30 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
         }
     }
 
+    let show_pomo_actions = matches!(k, PopupKind::Pomodoro { waiting: true, .. });
+    let actions_w = if show_pomo_actions { 64.0 } else { 0.0 };
     let text_x = tile.x + tile.w + 12.0;
-    let text_w = r.x + r.w - 16.0 - text_x;
+    let text_w = (r.x + r.w - 16.0 - actions_w - text_x).max(0.0);
     let title = TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() };
     let sub = TextStyle { size: 12.0, weight: 400, color: theme.subtext, ..TextStyle::default() };
     p.text(&c.title, RectF { x: text_x, y: r.y + 10.0, w: text_w, h: 20.0 }, &title);
     p.text(&c.detail, RectF { x: text_x, y: r.y + 30.0, w: text_w, h: 18.0 }, &sub);
+
+    if show_pomo_actions {
+        const BTN: f32 = 26.0;
+        const GAP: f32 = 6.0;
+        let cy = r.y + (r.h - BTN) / 2.0;
+        let dismiss_r = RectF { x: r.x + r.w - 12.0 - BTN, y: cy, w: BTN, h: BTN };
+        let play_r = RectF { x: dismiss_r.x - GAP - BTN, y: cy, w: BTN, h: BTN };
+        let ink = Rgba(0x10, 0x10, 0x12, 0xFF);
+        p.round_rect(play_r, BTN / 2.0, accent);
+        p.icon('\u{E768}', play_r, 11.0, ink);
+        hits.push(HitRegion { rect: play_r, action: Action::PopupContinue, drag: false });
+
+        p.round_rect(dismiss_r, BTN / 2.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x1C));
+        p.icon('\u{E711}', dismiss_r, 10.0, theme.subtext);
+        hits.push(HitRegion { rect: dismiss_r, action: Action::PopupDismiss, drag: false });
+    }
 }
 
 #[cfg(test)]
