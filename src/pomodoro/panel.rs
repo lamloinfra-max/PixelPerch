@@ -5,8 +5,6 @@ use std::f32::consts::TAU;
 use std::path::PathBuf;
 
 use windows::Foundation::Numerics::Vector2;
-use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION;
 
 use super::history::History;
 use super::state::{Durations, PRESET_CLASSIC, PRESET_DEEP, Phase, Pomodoro, wait};
@@ -419,17 +417,16 @@ impl Panel for PomodoroPanel {
                     }
                 }
                 if self.sound {
-                    unsafe {
-                        let _ = MessageBeep(MB_ICONINFORMATION);
-                    }
+                    super::chime::play(done.finished_phase == Phase::Focus);
                 }
                 let title = match done.finished_phase {
                     Phase::Focus => tr("Focus complete").into(),
                     Phase::ShortBreak | Phase::LongBreak => tr("Break over").into(),
                 };
                 let detail = trf("Next: {} ({} min)", &[&tr(done.next_phase.label()), &done.next_minutes]);
-                self.popups.push(PopupKind::Pomodoro { title, detail });
-                if self.pomo.is_running() {
+                let waiting = !self.pomo.is_running();
+                self.popups.push(PopupKind::Pomodoro { title, detail, waiting });
+                if !waiting {
                     wait(self.pomo, ctx.tx.clone());
                 }
                 true

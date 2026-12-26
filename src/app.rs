@@ -374,7 +374,14 @@ fn focus_bar_rects(full: RectF, fraction: f32) -> (RectF, RectF) {
     (track, fill)
 }
 
-fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme) {
+const BREAK_WAVE_TICK_MS: u32 = 33;
+
+fn break_wave_phase(now_ms: u64) -> f32 {
+    const PERIOD_MS: u64 = 1400;
+    ((now_ms % PERIOD_MS) as f32 / PERIOD_MS as f32) * std::f32::consts::TAU
+}
+
+fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme, phase: f32) {
     let (track, fill) = focus_bar_rects(full, fc.fraction);
     if track.w <= 0.0 {
         return;
@@ -382,11 +389,18 @@ fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdo
     let c = crate::panels::focus_color(theme, fc.is_break);
     p.round_rect(track, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, 0x35));
     if fill.w > 0.5 {
-        p.round_rect(fill, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 }));
+        let col = crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 });
+        if fc.is_break {
+            let amp = if fc.running { 1.4 } else { 0.0 };
+            let pts = crate::ui::curves::wave_points(track.x, track.x + fill.w, track.y + track.h / 2.0, amp, 16.0, phase, 6.0);
+            p.stroke(&pts, 2.0, col);
+        } else {
+            p.round_rect(fill, track.h / 2.0, col);
+        }
     }
 }
 
-fn draw_slim_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme) {
+fn draw_slim_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme, phase: f32) {
     if full.w <= 0.0 || full.h <= 0.0 {
         return;
     }
@@ -395,11 +409,18 @@ fn draw_slim_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCo
     p.round_rect(full, r, crate::config::Rgba(c.0, c.1, c.2, 0x35));
     let fill_w = full.w * fc.fraction.clamp(0.0, 1.0);
     if fill_w > 0.5 {
-        p.round_rect(RectF { w: fill_w, ..full }, r, crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 }));
+        let col = crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 });
+        if fc.is_break {
+            let amp = if fc.running { (full.h * 0.28).min(1.4) } else { 0.0 };
+            let pts = crate::ui::curves::wave_points(full.x, full.x + fill_w, full.y + full.h / 2.0, amp, 16.0, phase, 6.0);
+            p.stroke(&pts, 2.0, col);
+        } else {
+            p.round_rect(RectF { w: fill_w, ..full }, r, col);
+        }
     }
 }
 
-fn draw_focus_pill(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme, scale: f32) {
+fn draw_focus_pill(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme, scale: f32, phase: f32) {
     let body = RectF { h: (full.h - 4.0).max(0.0), ..full };
     let icon_sz = 13.0 * scale;
     let gap = 6.0 * scale;
@@ -412,7 +433,7 @@ fn draw_focus_pill(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountd
     let x = body.x + ((body.w - total) / 2.0).max(8.0);
     p.icon(fc.glyph, RectF { x, y: body.y, w: icon_sz, h: body.h }, icon_sz, icon_col);
     p.text(&fc.text, RectF { x: x + icon_sz + gap, y: body.y, w: tw, h: body.h }, &st);
-    draw_focus_bar(p, full, fc, theme);
+    draw_focus_bar(p, full, fc, theme, phase);
 }
 
 /// The unread count on the closed island (#73): small, in the accent colour.
@@ -1266,6 +1287,7 @@ impl App {
         let clock_on = self.cfg.current.music.clock;
         let date = self.cfg.current.island.clock_date;
         let clock_scale = self.cfg.current.island.clock_scale();
+        let phase = break_wave_phase(Self::now_ms());
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let mut shapes = Vec::new();
@@ -1288,7 +1310,7 @@ impl App {
                         && self.cfg.current.music.pomodoro
                         && let Some(fc) = panels.iter().find_map(|p| p.focus_countdown())
                     {
-                        draw_slim_focus_bar(p, full, &fc, &theme);
+                        draw_slim_focus_bar(p, full, &fc, &theme, phase);
                     } else if let Some(c) = glow {
                         p.round_rect(full, full.h / 2.0, c);
                     }
@@ -1298,7 +1320,7 @@ impl App {
                         && self.presence != Presence::FullscreenClock
                         && let Some(fc) = panels.iter().find_map(|p| p.focus_countdown())
                     {
-                        draw_focus_pill(p, full, &fc, &theme, clock_scale);
+                        draw_focus_pill(p, full, &fc, &theme, clock_scale, phase);
                     } else {
                         let dot = panels.iter().find_map(|p| p.strip_indicator());
                         draw_idle(p, full, &theme, date, dot, panels.iter().find_map(|p| p.countdown()), clock_scale);
@@ -1306,7 +1328,7 @@ impl App {
                 }
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
-                        popup::draw(p, full, k);
+                        popup::draw(p, full, k, &mut hits);
                     }
                 }
                 SizeClass::Collapsed | SizeClass::Music if live.is_some() => {
@@ -1327,7 +1349,7 @@ impl App {
                             LiveMiddle::Empty => {}
                         }
                         if let Some(fc) = fc {
-                            draw_focus_bar(p, full, &fc, &theme);
+                            draw_focus_bar(p, full, &fc, &theme, phase);
                         }
                     }
                 }
@@ -1482,11 +1504,23 @@ impl App {
         self.size == SizeClass::Idle || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && live && self.cfg.current.music.clock)
     }
 
+    /// Whether an animated break wave is currently visible on the closed island.
+    fn break_wave_running(&self) -> bool {
+        if self.paused || self.presence == Presence::Hidden {
+            return false;
+        }
+        let visible = (self.size == SizeClass::Idle && self.presence != Presence::FullscreenClock && self.shows_focus_pill())
+            || (matches!(self.size, SizeClass::Slim | SizeClass::Collapsed | SizeClass::Music) && self.is_live() && self.shows_music_focus_bar());
+        visible && self.panels.iter().find_map(|p| p.focus_countdown()).is_some_and(|fc| fc.is_break && fc.running)
+    }
+
     /// Use the panel rate again as soon as the tab marker settles.
     fn update_tick(&self) {
         let want = if self.size == SizeClass::Expanded {
             let panel = self.panels[self.active].tick_ms();
             if self.tab_slide.running() { Some(panel.unwrap_or(16).min(16)) } else { panel }
+        } else if self.break_wave_running() {
+            Some(BREAK_WAVE_TICK_MS)
         } else {
             None
         };
@@ -1641,6 +1675,13 @@ impl App {
         let hwnd = self.tx.hwnd();
         let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
         f(self.panels[self.active].as_mut(), &mut ctx)
+    }
+
+    fn with_panel(&mut self, id: PanelId, f: impl FnOnce(&mut dyn Panel, &mut Ctx) -> bool) -> bool {
+        let Some(pos) = self.panels.iter().position(|p| p.id() == id) else { return false };
+        let hwnd = self.tx.hwnd();
+        let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
+        f(self.panels[pos].as_mut(), &mut ctx)
     }
 
     /// The dock's battery was clicked: the notch's Quick Controls, or
@@ -2833,16 +2874,40 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP if self.size.is_popup() => {
-                if let Some((id, name)) = app_of_popup(self.current_popup(Self::now_ms())) {
-                    // Checked and opened as a shell item, never as a command line.
-                    crate::search::running::go_to(id, name);
-                    self.waiting.extend(self.popups.clear());
-                    unsafe {
-                        let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+                let (dx, dy) = self.dip_from_lparam(lparam);
+                let hit = hit_test(&self.hits, dx, dy).map(|h| h.action.clone());
+                match hit {
+                    Some(Action::PopupContinue) => {
+                        let a = Action::Pomodoro(crate::pomodoro::panel::PomodoroAction::StartOrPause);
+                        self.with_panel(PanelId::Pomodoro, |p, ctx| p.on_action(&a, ctx));
+                        self.waiting.extend(self.popups.clear());
+                        unsafe {
+                            let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+                        }
+                        self.dwell.block_until_leave();
+                        self.close_popup();
                     }
-                    // The app is coming: the island doesn't open under the pointer.
-                    self.dwell.block_until_leave();
-                    self.close_popup();
+                    Some(Action::PopupDismiss) => {
+                        self.waiting.extend(self.popups.clear());
+                        unsafe {
+                            let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+                        }
+                        self.dwell.block_until_leave();
+                        self.close_popup();
+                    }
+                    _ => {
+                        if let Some((id, name)) = app_of_popup(self.current_popup(Self::now_ms())) {
+                            // Checked and opened as a shell item, never as a command line.
+                            crate::search::running::go_to(id, name);
+                            self.waiting.extend(self.popups.clear());
+                            unsafe {
+                                let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+                            }
+                            // The app is coming: the island doesn't open under the pointer.
+                            self.dwell.block_until_leave();
+                            self.close_popup();
+                        }
+                    }
                 }
                 Some(LRESULT(0))
             }
@@ -2920,7 +2985,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
-                if self.size == SizeClass::Expanded {
+                if self.size == SizeClass::Expanded || self.break_wave_running() {
                     self.redraw();
                 }
                 Some(LRESULT(0))
