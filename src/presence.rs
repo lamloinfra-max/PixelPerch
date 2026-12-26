@@ -47,6 +47,9 @@ pub fn rest_size(presence: Presence, live: bool, focus: bool, idle: Idle, music_
     }
     if focus && presence != Presence::Hidden {
         if live {
+            if presence == Presence::Slim || music_line {
+                return SizeClass::Slim;
+            }
             return if music_title { SizeClass::Music } else { SizeClass::Collapsed };
         }
         return SizeClass::Idle;
@@ -237,7 +240,9 @@ mod tests {
         assert_eq!(rest_size(Presence::Normal, false, true, Idle::Line, false, false), SizeClass::Idle);
         assert_eq!(rest_size(Presence::Slim, false, true, Idle::Clock, false, false), SizeClass::Idle);
         assert_eq!(rest_size(Presence::Normal, true, true, Idle::Hidden, false, true), SizeClass::Music);
-        assert_eq!(rest_size(Presence::Slim, true, true, Idle::Hidden, false, false), SizeClass::Collapsed);
+        assert_eq!(rest_size(Presence::Slim, true, true, Idle::Hidden, false, true), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Slim, true, true, Idle::Hidden, false, false), SizeClass::Slim);
+        assert_eq!(rest_size(Presence::Normal, true, true, Idle::Clock, true, true), SizeClass::Slim);
     }
 
     #[test]

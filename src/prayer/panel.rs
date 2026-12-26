@@ -2,6 +2,7 @@
 //! date, and next-prayer countdown, sharing the Weather location (`widgets.place`).
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -11,7 +12,7 @@ use super::News;
 use super::api::{self, DaySchedule, Trouble, format_hhmm, place_key};
 use super::cache::Cache;
 use super::hijri::HijriDate;
-use super::remind::{PrayerKind, ReminderTracker, Waiter, format_countdown, next_prayer, now_seconds_today};
+use super::remind::{PrayerKind, ReminderTracker, Waiter, format_countdown, next_alert_at, next_prayer, now_seconds_today};
 use crate::calendar::dates::Day;
 use crate::config::{Config, Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
@@ -31,6 +32,7 @@ const RADIUS: f32 = 14.0;
 const TILE_ALPHA: u8 = 0x12;
 const BUTTON_ALPHA: u8 = 0x1C;
 const TICK_MS: u32 = 1000;
+const RETRY_BACKOFF: Duration = Duration::from_secs(10 * 60);
 
 const GLYPH_EDIT: char = '\u{E70F}';
 const GLYPH_PREV: char = '\u{E76B}';
@@ -60,6 +62,7 @@ pub struct PrayerPanel {
     searching: Option<String>,
     choices: Vec<String>,
     fetching_month: Option<(String, i32, u8)>,
+    retry_after: Option<Instant>,
     trouble: Option<Trouble>,
     tracker: ReminderTracker,
     waiter: Waiter,
@@ -118,6 +121,7 @@ impl PrayerPanel {
             searching: None,
             choices: Vec::new(),
             fetching_month: None,
+            retry_after: None,
             trouble: None,
             tracker: ReminderTracker::default(),
             waiter: Waiter::default(),
@@ -142,11 +146,12 @@ impl PrayerPanel {
                 .map(|m| m.city_name.clone())
                 .unwrap_or_else(|| short_place_name(&next_place));
             self.fetching_month = None;
+            self.retry_after = None;
             self.trouble = None;
         }
         self.reminders_on = cfg.prayer.reminders;
         self.remind_before_min = cfg.prayer.remind_before_min;
-        self.waiter.set_active(self.reminders_on && !self.place.is_empty(), &self.tx);
+        self.sync_waiter();
     }
 
     fn sync_cfg(&mut self, ctx: &Ctx) {
@@ -154,12 +159,22 @@ impl PrayerPanel {
     }
 
     fn ensure_month(&mut self, year: i32, month: u8) {
+        self.ensure_month_with_backoff(year, month, false);
+    }
+
+    fn ensure_month_with_backoff(&mut self, year: i32, month: u8, force: bool) {
         if self.place.is_empty() {
             return;
         }
         let k = self.key();
         if self.cache.month(&k, year, month).is_some() {
             self.trouble = None;
+            self.retry_after = None;
+            return;
+        }
+        if force {
+            self.retry_after = None;
+        } else if self.retry_after.is_some_and(|until| Instant::now() < until) {
             return;
         }
         let req = (k, year, month);
@@ -169,6 +184,27 @@ impl PrayerPanel {
         self.fetching_month = Some(req);
         self.trouble = None;
         api::fetch_month(self.place.clone(), year, month, self.tx.clone());
+    }
+
+    fn sync_waiter(&mut self) {
+        if !self.reminders_on || self.place.is_empty() {
+            self.waiter.stop();
+            return;
+        }
+        let today = Day::today();
+        let k = self.key();
+        if let Some(sched) = self.cache.day(&k, today) {
+            let tomorrow = self.cache.day(&k, Day::from_number(today.number() + 1));
+            let now_min = (now_seconds_today() / 60) as u16;
+            let at = next_alert_at(today, sched, tomorrow, now_min, self.remind_before_min, &self.tracker);
+            self.waiter.schedule_at(at, &self.tx);
+        } else {
+            self.ensure_month_with_backoff(today.year, today.month, false);
+            if self.fetching_month.is_none() {
+                let wait = self.retry_after.map_or(RETRY_BACKOFF, |until| until.saturating_duration_since(Instant::now()).max(Duration::from_secs(1)));
+                self.waiter.schedule_retry(wait, &self.tx);
+            }
+        }
     }
 
     fn save_place(&mut self, place: String) {
@@ -183,9 +219,10 @@ impl PrayerPanel {
         self.choices.clear();
         self.searching = None;
         self.fetching_month = None;
+        self.retry_after = None;
         self.trouble = None;
-        self.waiter.set_active(self.reminders_on && !self.place.is_empty(), &self.tx);
-        self.ensure_month(self.selected_day.year, self.selected_day.month);
+        self.ensure_month_with_backoff(self.selected_day.year, self.selected_day.month, true);
+        self.sync_waiter();
     }
 
     fn stop_editing(&mut self) {
@@ -386,7 +423,7 @@ impl Panel for PrayerPanel {
             }
             PrayerAction::Retry => {
                 self.fetching_month = None;
-                self.ensure_month(self.selected_day.year, self.selected_day.month);
+                self.ensure_month_with_backoff(self.selected_day.year, self.selected_day.month, true);
             }
         }
         true
@@ -426,18 +463,24 @@ impl Panel for PrayerPanel {
                         if let Some(path) = &self.cache_path {
                             self.cache.save(path);
                         }
+                        self.retry_after = None;
                         self.trouble = None;
+                        self.sync_waiter();
                     }
-                    Err(t) => self.trouble = Some(*t),
+                    Err(t) => {
+                        self.trouble = Some(*t);
+                        self.retry_after = Some(Instant::now() + RETRY_BACKOFF);
+                        self.sync_waiter();
+                    }
                 }
                 true
             }
             AppEvent::Prayer(News::Tick) => {
                 if !self.reminders_on || self.place.is_empty() {
+                    self.waiter.stop();
                     return false;
                 }
                 let today = Day::today();
-                self.ensure_month(today.year, today.month);
                 if let Some(sched) = self.cache.day(&self.key(), today) {
                     let now_min = (now_seconds_today() / 60) as u16;
                     let alerts = self.tracker.take_due(today, sched, now_min, self.remind_before_min);
@@ -456,7 +499,10 @@ impl Panel for PrayerPanel {
                             let _ = MessageBeep(MB_ICONINFORMATION);
                         }
                     }
+                } else {
+                    self.ensure_month_with_backoff(today.year, today.month, false);
                 }
+                self.sync_waiter();
                 false
             }
             _ => false,

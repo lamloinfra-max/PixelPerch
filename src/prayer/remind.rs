@@ -8,8 +8,9 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use super::News;
 use super::api::DaySchedule;
 use crate::calendar::dates::Day;
+use crate::calendar::remind::now as now_abs_min;
+use crate::calendar::words::DAY_MIN;
 use crate::events::{AppEvent, EventSender};
-use crate::net;
 
 const LOOK: Duration = Duration::from_secs(20);
 
@@ -113,6 +114,10 @@ pub struct ReminderTracker {
 }
 
 impl ReminderTracker {
+    pub fn has_fired(&self, today: Day, kind: PrayerKind, before: bool) -> bool {
+        self.fired.contains(&(today, kind, before))
+    }
+
     pub fn take_due(&mut self, today: Day, schedule: &DaySchedule, now_min: u16, remind_before_min: u16) -> Vec<PrayerAlert> {
         self.fired.retain(|(d, _, _)| *d == today);
         let mut out = Vec::new();
@@ -137,42 +142,115 @@ impl ReminderTracker {
     }
 }
 
+pub fn next_alert_at(
+    today: Day,
+    today_sched: &DaySchedule,
+    tomorrow_sched: Option<&DaySchedule>,
+    now_min: u16,
+    remind_before_min: u16,
+    tracker: &ReminderTracker,
+) -> i64 {
+    let mut best: Option<i64> = None;
+    let mut consider = |abs_min: i64| {
+        best = Some(match best {
+            Some(cur) => cur.min(abs_min),
+            None => abs_min,
+        });
+    };
+    let today_base = today.number() * DAY_MIN;
+    for kind in PrayerKind::ALL {
+        if !kind.is_obligatory() {
+            continue;
+        }
+        let at_min = kind.time_in(today_sched);
+        if remind_before_min > 0 && at_min >= remind_before_min {
+            let target = at_min - remind_before_min;
+            if !tracker.has_fired(today, kind, true) && target + 1 >= now_min {
+                consider(today_base + i64::from(target));
+            }
+        }
+        if !tracker.has_fired(today, kind, false) && at_min + 1 >= now_min {
+            consider(today_base + i64::from(at_min));
+        }
+    }
+    if let Some(at) = best {
+        return at;
+    }
+    let tomorrow = Day::from_number(today.number() + 1);
+    let tomorrow_base = tomorrow.number() * DAY_MIN;
+    if let Some(ts) = tomorrow_sched {
+        let min = if remind_before_min > 0 && ts.subuh >= remind_before_min {
+            ts.subuh - remind_before_min
+        } else {
+            ts.subuh
+        };
+        tomorrow_base + i64::from(min)
+    } else {
+        tomorrow_base + 1
+    }
+}
+
 static WAIT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 pub struct Waiter {
+    target: Option<i64>,
     running: bool,
 }
 
 impl Waiter {
-    pub fn set_active(&mut self, active: bool, tx: &EventSender) {
-        if self.running == active {
+    pub fn schedule_at(&mut self, at_min: i64, tx: &EventSender) {
+        if self.running && self.target == Some(at_min) {
             return;
         }
-        self.running = active;
+        self.running = true;
+        self.target = Some(at_min);
         let run_id = WAIT.fetch_add(1, Ordering::SeqCst) + 1;
-        if !active {
-            return;
-        }
         let tx = tx.clone();
-        net::spawn("prayer-remind", move || {
+        let _ = std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
             while WAIT.load(Ordering::SeqCst) == run_id {
-                std::thread::sleep(LOOK);
-                if WAIT.load(Ordering::SeqCst) != run_id {
-                    break;
+                if at_min - now_abs_min() <= 0 {
+                    tx.send(AppEvent::Prayer(News::Tick));
+                    return;
                 }
-                tx.send(AppEvent::Prayer(News::Tick));
+                let t = unsafe { GetLocalTime() };
+                let to_min = Duration::from_millis(crate::taskbar::clock::ms_to_next_minute(t.wSecond, t.wMilliseconds).into());
+                std::thread::sleep(to_min.min(LOOK));
             }
         });
+    }
+
+    pub fn schedule_retry(&mut self, after: Duration, tx: &EventSender) {
+        self.running = true;
+        self.target = None;
+        let run_id = WAIT.fetch_add(1, Ordering::SeqCst) + 1;
+        let tx = tx.clone();
+        let _ = std::thread::Builder::new().name("prayer-remind".into()).spawn(move || {
+            let mut left = after;
+            while WAIT.load(Ordering::SeqCst) == run_id {
+                if left.is_zero() {
+                    tx.send(AppEvent::Prayer(News::Tick));
+                    return;
+                }
+                let step = left.min(LOOK);
+                std::thread::sleep(step);
+                left = left.saturating_sub(step);
+            }
+        });
+    }
+
+    pub fn stop(&mut self) {
+        if self.running {
+            WAIT.fetch_add(1, Ordering::SeqCst);
+            self.running = false;
+            self.target = None;
+        }
     }
 }
 
 impl Drop for Waiter {
     fn drop(&mut self) {
-        if self.running {
-            WAIT.fetch_add(1, Ordering::SeqCst);
-            self.running = false;
-        }
+        self.stop();
     }
 }
 
@@ -227,5 +305,26 @@ mod tests {
 
         // Imsak and Terbit never fire
         assert!(t.take_due(today, &s, 5 * 60 + 34, 0).is_empty());
+    }
+
+    #[test]
+    fn next_alert_at_picks_upcoming_and_rolls_to_tomorrow() {
+        let s = sample_day();
+        let today = Day { year: 2026, month: 12, day: 26 };
+        let tomorrow = Day::from_number(today.number() + 1);
+        let mut t = ReminderTracker::default();
+
+        // Before Subuh reminder (04:00) -> 04:05
+        assert_eq!(next_alert_at(today, &s, Some(&s), 4 * 60, 10, &t), today.number() * DAY_MIN + 4 * 60 + 5);
+
+        // After Subuh reminder fired -> exact Subuh (04:15)
+        let _ = t.take_due(today, &s, 4 * 60 + 5, 10);
+        assert_eq!(next_alert_at(today, &s, Some(&s), 4 * 60 + 6, 10, &t), today.number() * DAY_MIN + 4 * 60 + 15);
+
+        // After Isya with tomorrow cached -> tomorrow Subuh reminder (04:05)
+        assert_eq!(next_alert_at(today, &s, Some(&s), 20 * 60, 10, &t), tomorrow.number() * DAY_MIN + 4 * 60 + 5);
+
+        // After Isya without tomorrow cached -> tomorrow 00:01
+        assert_eq!(next_alert_at(today, &s, None, 20 * 60, 10, &t), tomorrow.number() * DAY_MIN + 1);
     }
 }

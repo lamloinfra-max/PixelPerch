@@ -17,7 +17,7 @@ use crate::i18n::{tr, trf};
 use crate::kept;
 use crate::layout::RectF;
 use crate::log;
-use crate::panels::{Ctx, FocusCountdown, Panel, PanelId};
+use crate::panels::{Ctx, FocusCountdown, Panel, PanelId, focus_color};
 use crate::popups::PopupKind;
 use crate::todo::{Todo, ordered};
 use crate::ui::field::Field;
@@ -32,8 +32,6 @@ const TILE_ALPHA: u8 = 0x12;
 const BUTTON_ALPHA: u8 = 0x1C;
 const RING_W: f32 = 6.0;
 const TICK_MS: u32 = 1000;
-const FOCUS_COLOR: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
-const BREAK_COLOR: Rgba = Rgba(0x4E, 0xD1, 0x8A, 0xFF);
 
 const GLYPH_PLAY: char = '\u{E768}';
 const GLYPH_PAUSE: char = '\u{E769}';
@@ -115,11 +113,8 @@ impl PomodoroPanel {
         }
     }
 
-    fn phase_color(&self) -> Rgba {
-        match self.pomo.phase {
-            Phase::Focus => FOCUS_COLOR,
-            Phase::ShortBreak | Phase::LongBreak => BREAK_COLOR,
-        }
+    fn is_break(&self) -> bool {
+        !matches!(self.pomo.phase, Phase::Focus)
     }
 
     fn sync_cfg(&mut self, ctx: &Ctx) {
@@ -170,7 +165,7 @@ impl PomodoroPanel {
 
     fn draw_ring_column(&self, p: &mut Painter, left: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let phase_c = self.phase_color();
+        let phase_c = focus_color(&theme, self.is_break());
         p.round_rect(left, RADIUS, faint(theme.text, TILE_ALPHA));
         let li = RectF { x: left.x + PAD, y: left.y + 10.0, w: left.w - PAD * 2.0, h: left.h - 20.0 };
 
@@ -257,7 +252,7 @@ impl PomodoroPanel {
         let mut extra_w = 34.0;
         if self.linked_todo_added_ms.is_some() {
             let done_btn = RectF { x: todo_btn.x - 32.0, y: fy, w: 28.0, h: 30.0 };
-            p.round_rect(done_btn, 8.0, faint(BREAK_COLOR, 0x38));
+            p.round_rect(done_btn, 8.0, faint(theme.accent, 0x38));
             p.icon(GLYPH_DONE, done_btn, 12.0, theme.text);
             hits.push(HitRegion { rect: done_btn, action: Action::Pomodoro(PomodoroAction::CompleteTodo), drag: false });
             extra_w += 32.0;
@@ -336,7 +331,7 @@ impl Panel for PomodoroPanel {
         Some(FocusCountdown {
             text: left_text(self.pomo.left(now)),
             fraction: self.pomo.fraction(now),
-            color: self.phase_color(),
+            is_break: self.is_break(),
             running: self.pomo.is_running(),
             glyph: '\u{F272}',
         })

@@ -320,6 +320,26 @@ fn closed_lyric_delay(size: SizeClass, paused: bool, presence: Presence, live: O
     live.filter(|l| l.playing)?.next_lyric_ms
 }
 
+fn idle_timer_ms(
+    shows_clock: bool,
+    focus_pill_drawn: bool,
+    focus_bar_drawn: bool,
+    focus_running: bool,
+    panel_countdown: bool,
+    clock_delay: u32,
+) -> Option<u32> {
+    if focus_pill_drawn {
+        return focus_running.then_some(COUNTDOWN_MS);
+    }
+    if focus_bar_drawn && focus_running {
+        return Some(COUNTDOWN_MS);
+    }
+    if shows_clock {
+        return Some(if panel_countdown { COUNTDOWN_MS } else { clock_delay });
+    }
+    None
+}
+
 /// The song's title over its artist (or current synced lyric), each cut short with "…".
 fn draw_live_title(p: &mut Painter, area: RectF, l: &crate::panels::Live, theme: &crate::config::Theme, show_clock: bool) {
     let mid = area.y + area.h / 2.0;
@@ -354,15 +374,28 @@ fn focus_bar_rects(full: RectF, fraction: f32) -> (RectF, RectF) {
     (track, fill)
 }
 
-fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown) {
+fn draw_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme) {
     let (track, fill) = focus_bar_rects(full, fc.fraction);
     if track.w <= 0.0 {
         return;
     }
-    let c = fc.color;
+    let c = crate::panels::focus_color(theme, fc.is_break);
     p.round_rect(track, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, 0x35));
     if fill.w > 0.5 {
         p.round_rect(fill, track.h / 2.0, crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 }));
+    }
+}
+
+fn draw_slim_focus_bar(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountdown, theme: &crate::config::Theme) {
+    if full.w <= 0.0 || full.h <= 0.0 {
+        return;
+    }
+    let c = crate::panels::focus_color(theme, fc.is_break);
+    let r = full.h / 2.0;
+    p.round_rect(full, r, crate::config::Rgba(c.0, c.1, c.2, 0x35));
+    let fill_w = full.w * fc.fraction.clamp(0.0, 1.0);
+    if fill_w > 0.5 {
+        p.round_rect(RectF { w: fill_w, ..full }, r, crate::config::Rgba(c.0, c.1, c.2, if fc.running { 0xFF } else { 0x99 }));
     }
 }
 
@@ -370,15 +403,16 @@ fn draw_focus_pill(p: &mut Painter, full: RectF, fc: &crate::panels::FocusCountd
     let body = RectF { h: (full.h - 4.0).max(0.0), ..full };
     let icon_sz = 13.0 * scale;
     let gap = 6.0 * scale;
-    let text_col = if fc.running { fc.color } else { theme.subtext };
-    let icon_col = if fc.running { fc.color } else { crate::config::Rgba(fc.color.0, fc.color.1, fc.color.2, 0x99) };
+    let c = crate::panels::focus_color(theme, fc.is_break);
+    let text_col = if fc.running { c } else { theme.subtext };
+    let icon_col = if fc.running { c } else { crate::config::Rgba(c.0, c.1, c.2, 0x99) };
     let st = TextStyle { size: 13.5 * scale, weight: 700, mono: true, color: text_col, ..TextStyle::default() };
     let tw = p.text_width(&fc.text, &st).ceil() + 1.0;
     let total = icon_sz + gap + tw;
     let x = body.x + ((body.w - total) / 2.0).max(8.0);
     p.icon(fc.glyph, RectF { x, y: body.y, w: icon_sz, h: body.h }, icon_sz, icon_col);
     p.text(&fc.text, RectF { x: x + icon_sz + gap, y: body.y, w: tw, h: body.h }, &st);
-    draw_focus_bar(p, full, fc);
+    draw_focus_bar(p, full, fc, theme);
 }
 
 /// The unread count on the closed island (#73): small, in the accent colour.
@@ -994,6 +1028,7 @@ impl App {
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("popup close failed: {e}"));
         }
+        self.rest_later();
     }
 
     fn hwnd(&self) -> HWND {
@@ -1007,6 +1042,10 @@ impl App {
 
     fn is_focus_active(&self) -> bool {
         self.panels.iter().any(|p| p.focus_countdown().is_some())
+    }
+
+    fn is_focus_running(&self) -> bool {
+        self.panels.iter().any(|p| p.focus_countdown().is_some_and(|fc| fc.running))
     }
 
     fn shows_focus_pill(&self) -> bool {
@@ -1059,6 +1098,7 @@ impl App {
         if let Err(e) = self.place(self.rest_size(), true) {
             log::debug(&format!("rest size failed: {e}"));
         }
+        self.rest_later();
     }
 
     /// The content surface is always expanded-size; the island clip reveals part of it.
@@ -1244,8 +1284,12 @@ impl App {
                     shapes = p.take_shapes();
                 }
                 SizeClass::Slim => {
-                    // No room for art here: the line may glow in the music's colour.
-                    if let Some(c) = glow {
+                    if live.is_some()
+                        && self.cfg.current.music.pomodoro
+                        && let Some(fc) = panels.iter().find_map(|p| p.focus_countdown())
+                    {
+                        draw_slim_focus_bar(p, full, &fc, &theme);
+                    } else if let Some(c) = glow {
                         p.round_rect(full, full.h / 2.0, c);
                     }
                 }
@@ -1283,7 +1327,7 @@ impl App {
                             LiveMiddle::Empty => {}
                         }
                         if let Some(fc) = fc {
-                            draw_focus_bar(p, full, &fc);
+                            draw_focus_bar(p, full, &fc, &theme);
                         }
                     }
                 }
@@ -1452,13 +1496,12 @@ impl App {
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
             }
-            let focus_tick = !self.paused
-                && self.presence != Presence::Hidden
-                && ((self.size == SizeClass::Idle && self.shows_focus_pill())
-                    || (matches!(self.size, SizeClass::Collapsed | SizeClass::Music) && self.is_live() && self.shows_music_focus_bar()));
-            if self.shows_clock() || focus_tick {
-                let counting = focus_tick || self.panels.iter().any(|p| p.countdown().is_some());
-                SetTimer(Some(self.hwnd()), TIMER_IDLE, if counting { COUNTDOWN_MS } else { clock::delay_now() }, None);
+            let visible = !self.paused && self.presence != Presence::Hidden;
+            let focus_pill_drawn = visible && self.presence != Presence::FullscreenClock && self.size == SizeClass::Idle && self.shows_focus_pill();
+            let focus_bar_drawn = visible && matches!(self.size, SizeClass::Slim | SizeClass::Collapsed | SizeClass::Music) && self.is_live() && self.shows_music_focus_bar();
+            let panel_countdown = self.panels.iter().any(|p| p.countdown().is_some());
+            if let Some(ms) = idle_timer_ms(self.shows_clock(), focus_pill_drawn, focus_bar_drawn, self.is_focus_running(), panel_countdown, clock::delay_now()) {
+                SetTimer(Some(self.hwnd()), TIMER_IDLE, ms, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_IDLE);
             }
@@ -1496,21 +1539,27 @@ impl App {
     /// Gives an event to every panel; redraws if any of them changed.
     fn route_to_panels(&mut self, e: &AppEvent) {
         let hwnd = self.tx.hwnd();
+        let was_busy = self.is_live() || self.is_focus_running();
         let before = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
+        let before_focus = self.panels.iter().find_map(|p| p.focus_countdown());
         let mut changed = false;
         for p in self.panels.iter_mut() {
             let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
             changed |= p.on_event(e, &mut ctx);
         }
         let after = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
+        let after_focus = self.panels.iter().find_map(|p| p.focus_countdown());
         // About to change size: drawn again once it has.
         if !self.rest_changed() {
-            if needs_redraw(self.size, changed, before, after) {
+            if needs_redraw(self.size, changed, before, after) || (self.size == SizeClass::Slim && before_focus != after_focus) {
                 self.redraw();
             }
             self.update_bars();
         }
         self.refresh_rest();
+        if was_busy && !(self.is_live() || self.is_focus_running()) && self.size != SizeClass::Expanded && !self.size.is_popup() {
+            self.rest_later();
+        }
         let popups: Vec<PopupKind> = self.panels.iter_mut().flat_map(|p| p.take_popups()).collect();
         for k in popups {
             self.push_popup(k);
@@ -3247,6 +3296,17 @@ mod tests {
         assert_eq!(live_middle(SizeClass::Music, false), LiveMiddle::Title);
         assert_eq!(live_middle(SizeClass::Collapsed, true), LiveMiddle::Clock);
         assert_eq!(live_middle(SizeClass::Collapsed, false), LiveMiddle::Empty);
+    }
+
+    #[test]
+    fn idle_timer_pauses_when_pomodoro_is_paused() {
+        assert_eq!(idle_timer_ms(false, true, false, true, false, 45_000), Some(COUNTDOWN_MS));
+        assert_eq!(idle_timer_ms(false, true, false, false, false, 45_000), None);
+        assert_eq!(idle_timer_ms(false, false, true, true, false, 45_000), Some(COUNTDOWN_MS));
+        assert_eq!(idle_timer_ms(false, false, true, false, false, 45_000), None);
+        assert_eq!(idle_timer_ms(true, false, true, false, false, 45_000), Some(45_000));
+        assert_eq!(idle_timer_ms(true, false, false, false, false, 45_000), Some(45_000));
+        assert_eq!(idle_timer_ms(true, false, false, false, true, 45_000), Some(COUNTDOWN_MS));
     }
 
     #[test]

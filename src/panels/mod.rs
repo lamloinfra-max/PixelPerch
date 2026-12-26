@@ -3,7 +3,7 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
 
-use crate::config::{Config, Rgba};
+use crate::config::{Config, Rgba, Theme};
 use crate::events::{AppEvent, EventSender};
 use crate::layout::RectF;
 use crate::render::device::RenderDevice;
@@ -164,9 +164,19 @@ pub struct Ctx<'a> {
 pub struct FocusCountdown {
     pub text: String,
     pub fraction: f32,
-    pub color: Rgba,
+    pub is_break: bool,
     pub running: bool,
     pub glyph: char,
+}
+
+/// Focus uses the theme's accent; break blends it with text so it stays
+/// distinct while harmonizing with both dark and light themes.
+pub fn focus_color(theme: &Theme, is_break: bool) -> Rgba {
+    if !is_break {
+        return theme.accent;
+    }
+    let ch = |a: u8, b: u8| (f32::from(a) * 0.55 + f32::from(b) * 0.45).round() as u8;
+    Rgba(ch(theme.accent.0, theme.text.0), ch(theme.accent.1, theme.text.1), ch(theme.accent.2, theme.text.2), 0xFF)
 }
 
 /// A small live indicator shown on the collapsed strip (music playing, unread dot).
@@ -293,5 +303,20 @@ mod tests {
         assert_eq!(order.len(), names.len());
         assert_eq!(order.iter().map(|id| id.config_name()).collect::<Vec<_>>(), names);
         assert_eq!(PanelId::from_config_name("MUSIC"), Some(PanelId::Music));
+    }
+
+    #[test]
+    fn focus_color_follows_theme_for_focus_and_break() {
+        let dark = Theme::default();
+        assert_eq!(focus_color(&dark, false), dark.accent);
+        assert_ne!(focus_color(&dark, true), dark.accent);
+
+        let light = Theme {
+            text: Rgba(0x1C, 0x1C, 0x1E, 0xFF),
+            accent: Rgba(0x00, 0x66, 0xCC, 0xFF),
+            ..Theme::default()
+        };
+        assert_eq!(focus_color(&light, false), light.accent);
+        assert_ne!(focus_color(&light, true), focus_color(&dark, true));
     }
 }
